@@ -20,6 +20,8 @@ const AUDIENCE_LABEL: Record<string, { label: string; color: string }> = {
     all_students: { label: 'All Students', color: '#4f46e5' },
     shortlisted: { label: 'Shortlisted', color: '#10b981' },
     specific_department: { label: 'Your Department', color: '#f59e0b' },
+    drive_shortlisted: { label: 'Drive Shortlist', color: '#0ea5e9' },
+    individual: { label: 'Personal Invite', color: '#8b5cf6' },
 };
 
 function timeAgo(dateStr: string): string {

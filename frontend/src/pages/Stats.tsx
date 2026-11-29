@@ -35,15 +35,10 @@ interface StatsData {
 
 const COLORS = ['#4f46e5', '#0d9488', '#f59e0b', '#ef4444', '#10b981', '#8b5cf6', '#ec4899', '#06b6d4'];
 const BRANCH_COLORS: Record<string, string> = {
-    'Computer Science': '#4f46e5', 'Information Science': '#0d9488',
-    'Electronics': '#f59e0b', 'Mechanical': '#ef4444',
-    'Civil': '#10b981', 'Electrical': '#8b5cf6',
+    CSE: '#4f46e5', CI: '#0d9488', DS: '#f59e0b', CG: '#ef4444',
+    ISE: '#10b981', ECE: '#8b5cf6', EEE: '#ec4899', ME: '#06b6d4',
+    CV: '#f97316',
 };
-const STAT_YEARS = Array.from(
-    { length: new Date().getFullYear() - 2021 + 1 },
-    (_, index) => String(2021 + index),
-);
-
 export default function Stats() {
     const { user, logout } = useAuth();
     const { showToast } = useToast();
@@ -56,8 +51,8 @@ export default function Stats() {
 
     const isStudent = user?.role === 'student';
 
-    const fetchStats = useCallback(async () => {
-        setLoading(true);
+    const fetchStats = useCallback(async (showLoading = true) => {
+        if (showLoading) setLoading(true);
         try {
             const params: Record<string, string> = {};
             if (yearFilter) params.year = yearFilter;
@@ -68,9 +63,21 @@ export default function Stats() {
         } finally {
             setLoading(false);
         }
-    }, [yearFilter]);
+    }, [showToast, yearFilter]);
 
     useEffect(() => { fetchStats(); }, [fetchStats]);
+
+    useEffect(() => {
+        const refreshIfVisible = () => {
+            if (!document.hidden) void fetchStats(false);
+        };
+        const intervalId = window.setInterval(refreshIfVisible, 30_000);
+        window.addEventListener('focus', refreshIfVisible);
+        return () => {
+            window.clearInterval(intervalId);
+            window.removeEventListener('focus', refreshIfVisible);
+        };
+    }, [fetchStats]);
 
     const handleLogout = () => { logout(); navigate('/login'); };
 
@@ -86,6 +93,9 @@ export default function Stats() {
 
     const backPath = isStudent ? '/student/dashboard' : '/admin/dashboard';
     const backLabel = isStudent ? '← Student Dashboard' : '← Dashboard';
+    const statYears = data?.yearly_trend.map(item => String(item.year)) ?? [];
+    const firstStatYear = data?.yearly_trend[0]?.year;
+    const lastStatYear = data?.yearly_trend.slice(-1)[0]?.year;
 
     return (
         <div style={{ minHeight: '100vh', background: 'var(--bg)' }}>
@@ -100,7 +110,7 @@ export default function Stats() {
                         📊 Placement Statistics
                     </h1>
                     <p style={{ color: '#94a3b8', fontSize: '0.85rem', margin: '4px 0 0' }}>
-                        ATMECE — Placement Data 2021–{new Date().getFullYear()}
+                        ATMECE — Placement Data {firstStatYear ?? 2021}–{lastStatYear ?? new Date().getFullYear()}
                     </p>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
@@ -118,7 +128,7 @@ export default function Stats() {
             <div style={{ maxWidth: '1300px', margin: '0 auto', padding: '2rem 1.5rem' }}>
                 {/* Year filter */}
                 <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '2rem', flexWrap: 'wrap' }}>
-                    {['', ...STAT_YEARS].map(y => (
+                    {['', ...statYears].map(y => (
                         <button key={y} onClick={() => setYearFilter(y)}
                             style={{
                                 padding: '0.5rem 1.2rem', borderRadius: '20px',

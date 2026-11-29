@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS `job_roles` (
   `required_skills_json` TEXT DEFAULT NULL COMMENT 'JSON array of required skill names',
   `job_vector_json` TEXT DEFAULT NULL COMMENT 'Binary vector for cosine similarity matching',
   `min_cgpa` FLOAT DEFAULT 0.0 COMMENT 'Minimum CGPA threshold',
+  `minimum_graduation_year` INT DEFAULT NULL,
   `experience_level` ENUM('entry', 'mid', 'senior') DEFAULT 'entry',
   `salary_lpa_min` FLOAT DEFAULT NULL,
   `salary_lpa_max` FLOAT DEFAULT NULL,
@@ -189,6 +190,9 @@ CREATE TABLE IF NOT EXISTS `applications` (
   CONSTRAINT `fk_applications_student` FOREIGN KEY (`student_id`) REFERENCES `students` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_applications_job` FOREIGN KEY (`job_role_id`) REFERENCES `job_roles` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Named officer shortlists are represented by the shortlist name on each
+-- selected student record in the application database.
 
 -- ============================================================================
 -- TABLE 10: resumes (generated and uploaded resumes)
@@ -322,6 +326,7 @@ CREATE TABLE IF NOT EXISTS `projects` (
   `description` TEXT DEFAULT NULL,
   `technologies` VARCHAR(500) DEFAULT NULL,
   `github_url` VARCHAR(500) DEFAULT NULL,
+  `project_url` VARCHAR(500) DEFAULT NULL,
   `start_date` DATE DEFAULT NULL,
   `end_date` DATE DEFAULT NULL,
   INDEX `idx_projects_student` (`student_id`),
@@ -337,6 +342,10 @@ CREATE TABLE IF NOT EXISTS `certifications` (
   `issue_date` DATE DEFAULT NULL,
   `expiry_date` DATE DEFAULT NULL,
   `credential_url` VARCHAR(500) DEFAULT NULL,
+  `certificate_original_filename` VARCHAR(255) DEFAULT NULL,
+  `certificate_stored_filename` VARCHAR(255) DEFAULT NULL,
+  `certificate_content_type` VARCHAR(100) DEFAULT NULL,
+  `certificate_uploaded_at` DATETIME(6) DEFAULT NULL,
   INDEX `idx_certifications_student` (`student_id`),
   CONSTRAINT `fk_certifications_student` FOREIGN KEY (`student_id`) REFERENCES `students` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

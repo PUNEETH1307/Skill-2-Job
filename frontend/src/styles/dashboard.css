@@ -658,11 +658,24 @@
   gap: var(--sp-2);
 }
 
+.prediction-method {
+  flex-basis: 100%;
+  margin: 0 0 var(--sp-1);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
 .factor-badge {
   font-size: 0.75rem;
   padding: 0.25rem 0.6rem;
   border-radius: var(--radius-pill);
   font-weight: 500;
+}
+
+.factor-detail {
+  cursor: help;
+  background: var(--primary-50);
+  color: var(--primary);
 }
 
 .factor-positive {

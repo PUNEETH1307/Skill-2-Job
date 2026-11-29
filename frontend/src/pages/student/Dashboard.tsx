@@ -14,6 +14,8 @@ interface JobRecommendation {
 interface PredictionData {
   probability: number;
   confidence?: string;
+  prediction_method?: 'random_forest' | 'heuristic';
+  factor_details?: Array<{ factor: string; weight: number }>;
   factors?: Array<{ factor: string; impact: string }>;
 }
 
@@ -80,6 +82,11 @@ export default function StudentDashboard() {
   const readinessScore = prediction?.probability ?? 0;
   const profileComplete = data?.profile_completeness ?? 0;
   const factors = prediction?.factors ?? [];
+  const factorDetails = prediction?.factor_details ?? [];
+  const methodLabel =
+    prediction?.prediction_method === 'random_forest'
+      ? 'Random Forest model'
+      : 'estimated fallback formula';
 
   if (loading) {
     return (
@@ -162,7 +169,11 @@ export default function StudentDashboard() {
           <div className="dashboard-col">
             {/* AI Placement Prediction */}
             <div className="dash-widget">
-              <h3 className="dash-widget-title">🤖 AI Placement Prediction</h3>
+              <h3 className="dash-widget-title">
+                🤖 {prediction?.prediction_method === 'random_forest'
+                  ? 'AI Placement Prediction'
+                  : 'Estimated Placement Prediction'}
+              </h3>
               <div className="prediction-ring-container">
                 <div className="prediction-ring">
                   <svg viewBox="0 0 100 100" className="prediction-svg">
@@ -179,6 +190,19 @@ export default function StudentDashboard() {
                   <span className="prediction-ring-value">{readinessScore.toFixed(0)}%</span>
                 </div>
                 <div className="prediction-factors">
+                  <p className="prediction-method">
+                    Based on {methodLabel}. Hover over a factor to see its weight.
+                  </p>
+                  {factorDetails.map((detail) => (
+                    <span
+                      key={detail.factor}
+                      className="factor-badge factor-detail"
+                      title={`${detail.factor}: ${detail.weight.toFixed(1)}% of the ${methodLabel} score`}
+                      aria-label={`${detail.factor}: ${detail.weight.toFixed(1)}% of the ${methodLabel} score`}
+                    >
+                      {detail.factor} {detail.weight.toFixed(1)}%
+                    </span>
+                  ))}
                   {factors.length > 0 ? (
                     factors.map((f, i) => (
                       <span key={i} className={`factor-badge factor-${f.impact}`}>

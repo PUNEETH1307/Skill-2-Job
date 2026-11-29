@@ -12,7 +12,7 @@ from sqlalchemy.orm import joinedload
 from app import db
 from app.models import (
     PlacementRecord, StudentProfile, JobRole, Company, User, DriveRegistration,
-    PlacementDrive, DriveShortlist,
+    PlacementDrive, DriveShortlist, Notification, Shortlist,
 )
 from app.utils.auth_decorator import jwt_required, role_required
 
@@ -175,10 +175,57 @@ def manage_drives():
         no_backlogs_required=bool(data.get("no_backlogs_required")), drive_date=drive_date,
         registration_deadline=datetime.fromisoformat(data["registration_deadline"]) if data.get("registration_deadline") else None,
         drive_time=data.get("drive_time"), attendance_code=data["attendance_code"].strip(),
+        drive_link=data.get("drive_link"),
         status="open",
     )
     db.session.add(drive)
     db.session.commit()
+
+    send_to = data.get("send_to", "all_students")
+    if data.get("drive_link") and send_to:
+        import json
+        target_profile_ids = []
+        normalized_audience = "all_students"
+
+        if send_to == "named_shortlist":
+            shortlist_name = data.get("shortlist_name")
+            records = Shortlist.query.filter(
+                Shortlist.shortlist_name == shortlist_name
+            ).all() if shortlist_name else []
+            target_profile_ids = [record.profile_id for record in records]
+            normalized_audience = "individual"
+        elif send_to == "individual":
+            target_profile_ids = [
+                int(profile_id) for profile_id in (data.get("target_profile_ids") or [])
+            ]
+            normalized_audience = "individual"
+
+        recipients = []
+        if normalized_audience == "all_students":
+            recipients = User.query.filter_by(role="student", status="active").all()
+        elif target_profile_ids:
+            profiles = StudentProfile.query.filter(
+                StudentProfile.id.in_(target_profile_ids)
+            ).all()
+            user_ids = [profile.user_id for profile in profiles]
+            recipients = User.query.filter(
+                User.id.in_(user_ids),
+                User.status == "active",
+            ).all()
+
+        notification = Notification(
+            sent_by=g.current_user["user_id"],
+            title=f"Drive link: {drive.title}",
+            message=f"Use this link for the {drive.title} placement drive:\n{drive.drive_link}",
+            target_audience=normalized_audience,
+            target_profile_ids_json=json.dumps(target_profile_ids) if normalized_audience == "individual" else None,
+            drive_id=drive.id,
+            is_email=False,
+            recipient_count=len(recipients),
+        )
+        db.session.add(notification)
+        db.session.commit()
+
     return jsonify(drive.to_dict()), 201
 
 
@@ -194,7 +241,7 @@ def update_drive(drive_id):
         db.session.commit()
         return jsonify({"message": "Drive deleted"}), 200
     data = request.get_json(silent=True) or {}
-    for field in ("title", "description", "job_description", "package_lpa", "location", "eligibility_criteria", "minimum_cgpa", "no_backlogs_required", "drive_time", "attendance_code", "status"):
+    for field in ("title", "description", "job_description", "package_lpa", "location", "eligibility_criteria", "minimum_cgpa", "no_backlogs_required", "drive_time", "attendance_code", "drive_link", "status"):
         if field in data:
             setattr(drive, field, data[field])
     if "allowed_graduation_years" in data:
@@ -226,6 +273,7 @@ def manage_drive_shortlist(drive_id):
                     "student_name": p.user.name,
                     "cgpa": p.cgpa,
                     "graduation_year": p.graduation_year,
+                    "branch": p.branch,
                     "backlogs_count": p.backlogs_count,
                     "eligible": _drive_eligibility(p, drive)[0],
                     "eligibility_reasons": _drive_eligibility(p, drive)[1],

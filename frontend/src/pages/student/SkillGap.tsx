@@ -46,6 +46,7 @@ export default function SkillGap() {
   const [gapError, setGapError] = useState('');
   const [courseError, setCourseError] = useState('');
   const [fullCoverage, setFullCoverage] = useState(false);
+  const [matchedSkills, setMatchedSkills] = useState<string[]>([]);
 
   useEffect(() => {
     if (!id) return;
@@ -54,6 +55,7 @@ export default function SkillGap() {
       try {
         const res = await api.get(`/jobs/${id}/skill-gap`);
         const data = res.data;
+        setMatchedSkills(Array.isArray(data.matched_skills) ? data.matched_skills : []);
         if (data.message === 'Full skill coverage') {
           setFullCoverage(true);
           setGaps([]);
@@ -109,6 +111,17 @@ export default function SkillGap() {
       </div>
 
       {/* Skill Gap Section */}
+      <div className="page-section">
+        <h2 className="section-title">Matched Skills</h2>
+        {matchedSkills.length > 0 ? (
+          <div className="tags-container">
+            {matchedSkills.map((skill) => <span key={skill} className="tag">{skill}</span>)}
+          </div>
+        ) : (
+          <p className="empty-text">No required skills matched yet.</p>
+        )}
+      </div>
+
       <div className="page-section">
         <h2 className="section-title">Missing Skills</h2>
 

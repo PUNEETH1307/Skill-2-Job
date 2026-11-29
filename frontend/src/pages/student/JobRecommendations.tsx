@@ -9,6 +9,8 @@ interface JobRecommendation {
   company_name: string;
   compatibility_score: number;
   required_skills: string[];
+  matched_skills: string[];
+  missing_skills: string[];
 }
 
 export default function JobRecommendations() {
@@ -75,9 +77,17 @@ export default function JobRecommendations() {
                 </div>
               </div>
               <div className="skills-row">
-                <span className="skills-label">Required Skills:</span>
+                <span className="skills-label">Matched Skills:</span>
                 <div className="tags-container">
-                  {job.required_skills.map((skill, idx) => (
+                  {job.matched_skills.map((skill, idx) => (
+                    <span key={idx} className="tag">{skill}</span>
+                  ))}
+                </div>
+              </div>
+              <div className="skills-row">
+                <span className="skills-label">Missing Skills:</span>
+                <div className="tags-container">
+                  {job.missing_skills.map((skill, idx) => (
                     <span key={idx} className="tag">{skill}</span>
                   ))}
                 </div>

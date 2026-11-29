@@ -79,6 +79,8 @@ class StudentProfile(db.Model):
     expected_lpa = db.Column(db.Float, nullable=True)
     missed_drive_blocks = db.Column(db.Integer, nullable=False, default=0)
     photo_filename = db.Column(db.String(255), nullable=True)
+    github_url = db.Column(db.String(500), nullable=True)
+    linkedin_url = db.Column(db.String(500), nullable=True)
     updated_at = db.Column(
         db.DateTime,
         nullable=False,
@@ -120,6 +122,8 @@ class StudentProfile(db.Model):
             "expected_lpa": self.expected_lpa,
             "photo_filename": self.photo_filename,
             "photo_url": "/api/profile/photo" if self.photo_filename else None,
+            "github_url": self.github_url,
+            "linkedin_url": self.linkedin_url,
             "updated_at": self.updated_at.isoformat() if self.updated_at else None,
             "projects": [p.to_dict() for p in self.projects],
             "certifications": [c.to_dict() for c in self.certifications],
@@ -399,6 +403,7 @@ class PlacementDrive(db.Model):
     drive_date = db.Column(db.Date, nullable=False)
     drive_time = db.Column(db.String(30), nullable=True)
     attendance_code = db.Column(db.String(50), nullable=False)
+    drive_link = db.Column(db.String(500), nullable=True)
     status = db.Column(db.String(20), nullable=False, default="open")
     created_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
@@ -431,6 +436,7 @@ class PlacementDrive(db.Model):
             "registration_deadline": self.registration_deadline.isoformat() if self.registration_deadline else None,
             "drive_date": self.drive_date.isoformat() if self.drive_date else None,
             "drive_time": self.drive_time,
+            "drive_link": self.drive_link,
             "status": self.status,
         }
 
@@ -824,6 +830,8 @@ class Notification(db.Model):
     target_audience = db.Column(db.String(50), nullable=False, default="all_students")
     # all_students | shortlisted | specific_department
     target_department = db.Column(db.String(150), nullable=True)
+    drive_id = db.Column(db.Integer, db.ForeignKey("placement_drive.id"), nullable=True)
+    target_profile_ids_json = db.Column(db.Text, nullable=True)
     is_email = db.Column(db.Boolean, nullable=False, default=False)
     recipient_count = db.Column(db.Integer, nullable=True, default=0)
     sent_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
@@ -852,6 +860,7 @@ class Notification(db.Model):
             "message": self.message,
             "target_audience": self.target_audience,
             "target_department": self.target_department,
+            "drive_id": self.drive_id,
             "is_email": self.is_email,
             "recipient_count": self.recipient_count,
             "sent_at": self.sent_at.isoformat() if self.sent_at else None,

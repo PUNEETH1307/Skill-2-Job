@@ -303,7 +303,7 @@ def seed_student_profiles():
                 user_id=user.id,
                 institution="ATMECE",
                 degree="B.E",
-                branch="Computer Science",
+                branch="CSE",
                 cgpa=8.0,
                 graduation_year=2026,
                 skills_json=json.dumps(
@@ -389,7 +389,7 @@ def seed_placements():
             profile_id=profiles[0].id, job_role_id=jobs[0].id,
             company_id=companies[0].id,
             placement_date=date.today() - timedelta(days=30),
-            department="Computer Science", package_lpa=12.5,
+            department="CSE", package_lpa=12.5,
             notes="Joined as Full Stack Developer"),
     ]
     if len(profiles) > 1 and len(jobs) > 2:
@@ -397,7 +397,7 @@ def seed_placements():
             profile_id=profiles[1].id, job_role_id=jobs[2].id,
             company_id=companies[1].id,
             placement_date=date.today() - timedelta(days=15),
-            department="Computer Science", package_lpa=15.0,
+            department="CSE", package_lpa=15.0,
             notes="Joined as Data Scientist"))
     for r in records:
         exists = PlacementRecord.query.filter_by(

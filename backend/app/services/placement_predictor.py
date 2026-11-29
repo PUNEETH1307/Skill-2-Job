@@ -124,9 +124,13 @@ class PlacementPredictor:
             proba = self._model.predict_proba(features_array)[0]
             # proba[1] = probability of class 1 (placed)
             placement_prob = float(proba[1]) * 100
+            factor_details = self._get_model_factor_details()
+            prediction_method = "random_forest"
         else:
             # Heuristic fallback when model isn't trained
             placement_prob = self._heuristic_score(features)
+            factor_details = self._get_heuristic_factor_details()
+            prediction_method = "heuristic"
 
         # Determine contributing factors
         factors = self._get_contributing_factors(features)
@@ -135,6 +139,8 @@ class PlacementPredictor:
             "probability": round(placement_prob, 1),
             "confidence": "high" if self._is_trained else "estimated",
             "model_trained": self._is_trained,
+            "prediction_method": prediction_method,
+            "factor_details": factor_details,
             "factors": factors,
         }
 
@@ -261,6 +267,26 @@ class PlacementPredictor:
             factors.append({"factor": "Broad skill coverage", "impact": "positive"})
 
         return factors
+
+    def _get_heuristic_factor_details(self) -> list[dict]:
+        """Return the percentage weights used by the fallback score."""
+        return [
+            {"factor": "CGPA", "weight": 30.0},
+            {"factor": "Skills", "weight": 25.0},
+            {"factor": "Projects", "weight": 20.0},
+            {"factor": "Certifications", "weight": 10.0},
+            {"factor": "Skill coverage", "weight": 15.0},
+        ]
+
+    def _get_model_factor_details(self) -> list[dict]:
+        """Return global Random Forest feature importance percentages."""
+        if self._model is None:
+            return []
+        names = ["CGPA", "Skills", "Projects", "Certifications", "Skill coverage"]
+        return [
+            {"factor": name, "weight": round(float(importance) * 100, 1)}
+            for name, importance in zip(names, self._model.feature_importances_)
+        ]
 
 
 # Module-level singleton for reuse across requests

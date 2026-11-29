@@ -36,7 +36,7 @@ def list_student_notifications():
     (if student is shortlisted), or their department.
     Most recent first, capped at 50.
     """
-    from app.models import Shortlist, StudentProfile
+    from app.models import Shortlist, StudentProfile, DriveShortlist
     from sqlalchemy import or_
 
     user_id = g.current_user["user_id"]
@@ -56,11 +56,25 @@ def list_student_notifications():
     conditions = [Notification.target_audience == "all_students"]
     if is_shortlisted:
         conditions.append(Notification.target_audience == "shortlisted")
+    if profile:
+        drive_ids = [
+            item.drive_id
+            for item in DriveShortlist.query.filter_by(profile_id=profile.id).all()
+        ]
+        if drive_ids:
+            conditions.append(
+                (Notification.target_audience == "drive_shortlisted") &
+                (Notification.drive_id.in_(drive_ids))
+            )
     if branch:
         conditions.append(
             (Notification.target_audience == "specific_department") &
             (db.func.lower(Notification.target_department) == branch)
         )
+    conditions.append(
+        (Notification.target_audience == "individual") &
+        (Notification.target_profile_ids_json.isnot(None))
+    )
 
     from sqlalchemy import or_ as sql_or
     notifications = (
@@ -69,6 +83,12 @@ def list_student_notifications():
         .limit(50)
         .all()
     )
+    if profile:
+        notifications = [
+            notification for notification in notifications
+            if notification.target_audience != "individual"
+            or profile.id in _notification_profile_ids(notification)
+        ]
     return jsonify([n.to_dict() for n in notifications]), 200
 
 
@@ -111,10 +131,17 @@ def send_notification():
 
     target_audience = json_data.get("target_audience", "all_students")
     target_department = json_data.get("target_department")
+    drive_id = json_data.get("drive_id")
+    target_profile_ids = json_data.get("target_profile_ids") or []
     send_email = json_data.get("send_email", False)
 
     # Determine recipients
-    recipients = _get_recipients(target_audience, target_department)
+    recipients = _get_recipients(
+        target_audience,
+        target_department,
+        drive_id=drive_id,
+        target_profile_ids=target_profile_ids,
+    )
     recipient_count = len(recipients)
 
     notification = Notification(
@@ -123,6 +150,8 @@ def send_notification():
         message=message,
         target_audience=target_audience,
         target_department=target_department,
+        drive_id=drive_id if target_audience in {"drive_shortlisted", "individual"} else None,
+        target_profile_ids_json=__import__("json").dumps(target_profile_ids) if target_audience == "individual" else None,
         is_email=send_email,
         recipient_count=recipient_count,
     )
@@ -177,7 +206,16 @@ def delete_notification(id):
 # Helper
 # ---------------------------------------------------------------------------
 
-def _get_recipients(target_audience: str, target_department: str | None) -> list:
+def _notification_profile_ids(notification):
+    if not notification.target_profile_ids_json:
+        return set()
+    try:
+        return {int(profile_id) for profile_id in __import__("json").loads(notification.target_profile_ids_json)}
+    except (TypeError, ValueError):
+        return set()
+
+
+def _get_recipients(target_audience: str, target_department: str | None, drive_id=None, target_profile_ids=None) -> list:
     """Return list of User objects matching the target audience."""
     if target_audience == "all_students":
         return User.query.filter_by(role="student", status="active").all()
@@ -197,6 +235,22 @@ def _get_recipients(target_audience: str, target_department: str | None) -> list
             db.func.lower(StudentProfile.branch) == target_department.lower()
         ).all()
         user_ids = [p.user_id for p in profiles]
+        return User.query.filter(User.id.in_(user_ids), User.status == "active").all()
+
+    if target_audience == "drive_shortlisted" and drive_id:
+        from app.models import DriveShortlist
+        profile_ids = [
+            row.profile_id
+            for row in DriveShortlist.query.filter_by(drive_id=drive_id).all()
+        ]
+        profiles = StudentProfile.query.filter(StudentProfile.id.in_(profile_ids)).all()
+        user_ids = [profile.user_id for profile in profiles]
+        return User.query.filter(User.id.in_(user_ids), User.status == "active").all()
+
+    if target_audience == "individual" and target_profile_ids:
+        profile_ids = [int(profile_id) for profile_id in target_profile_ids]
+        profiles = StudentProfile.query.filter(StudentProfile.id.in_(profile_ids)).all()
+        user_ids = [profile.user_id for profile in profiles]
         return User.query.filter(User.id.in_(user_ids), User.status == "active").all()
 
     return []

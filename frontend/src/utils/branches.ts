@@ -1,0 +1,55 @@
+export const BRANCH_OPTIONS = [
+  { code: 'CSE', label: 'Computer Science and Engineering' },
+  { code: 'CI', label: 'CSE Artificial Intelligence and Machine Learning' },
+  { code: 'DS', label: 'Data Science' },
+  { code: 'CG', label: 'Computer Science and Design' },
+  { code: 'ISE', label: 'Information Science and Engineering' },
+  { code: 'ECE', label: 'Electronics and Communication Engineering' },
+  { code: 'EEE', label: 'Electrical and Electronics Engineering' },
+  { code: 'ME', label: 'Mechanical Engineering' },
+  { code: 'CV', label: 'Civil Engineering' },
+] as const;
+
+const BRANCH_ALIASES: Record<string, string> = {
+  cse: 'CSE',
+  'computer science': 'CSE',
+  'computer science engineering': 'CSE',
+  'computer science and engineering': 'CSE',
+  'computer science & engineering': 'CSE',
+  'cse aiml': 'CI',
+  'cse ai/ml': 'CI',
+  'cse artificial intelligence and machine learning': 'CI',
+  'cse (artificial intelligence and machine learning)': 'CI',
+  ci: 'CI',
+  ds: 'DS',
+  'data science': 'DS',
+  'cse data science': 'DS',
+  'cse (data science)': 'DS',
+  csd: 'CG',
+  cg: 'CG',
+  'computer science and design': 'CG',
+  ise: 'ISE',
+  'information science': 'ISE',
+  'information science engineering': 'ISE',
+  'information science and engineering': 'ISE',
+  ece: 'ECE',
+  electronics: 'ECE',
+  'electronics and communication': 'ECE',
+  'electronics and communication engineering': 'ECE',
+  eee: 'EEE',
+  electrical: 'EEE',
+  'electrical and electronics': 'EEE',
+  'electrical and electronics engineering': 'EEE',
+  me: 'ME',
+  mechanical: 'ME',
+  'mechanical engineering': 'ME',
+  ce: 'CV',
+  cv: 'CV',
+  civil: 'CV',
+  'civil engineering': 'CV',
+};
+
+export function normalizeBranchCode(branch: string | null | undefined): string {
+  const normalized = (branch ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+  return BRANCH_ALIASES[normalized] ?? normalized.toUpperCase();
+}

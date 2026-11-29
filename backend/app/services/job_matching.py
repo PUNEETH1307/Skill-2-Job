@@ -411,6 +411,8 @@ class JobMatchingEngine:
                 "profile_id": profile.id,
                 "name": name,
                 "cgpa": student_cgpa,
+                "branch": profile.branch,
+                "graduation_year": profile.graduation_year,
                 "compatibility_score": round(score * 100, 1),
                 "matched_skills": matched,
                 "missing_skills": missing,

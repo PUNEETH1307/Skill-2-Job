@@ -19,6 +19,14 @@ from seed import (
     ADMIN_NAME,
     ADMIN_PASSWORD,
 )
+from seed_stats import (
+    BRANCHES,
+    YEARS,
+    YEAR_PLACEMENT_RATES,
+    allocate_placements,
+    student_credentials,
+)
+import random
 
 
 @pytest.mark.unit
@@ -106,3 +114,52 @@ class TestSeedAdminUser:
         seed_admin_user()
         admin_count = User.query.filter_by(email=ADMIN_EMAIL).count()
         assert admin_count == 1
+
+
+@pytest.mark.unit
+class TestPlacementDemoIntakes:
+    def test_vtu_demo_intakes_use_requested_branch_codes_and_counts(self):
+        assert {
+            code: branch["total"]
+            for code, branch in BRANCHES.items()
+        } == {
+            "CSE": 180,
+            "CI": 120,
+            "DS": 60,
+            "CG": 60,
+            "ISE": 120,
+            "ECE": 120,
+            "EEE": 60,
+            "ME": 60,
+            "CV": 60,
+        }
+        assert YEARS == [2021, 2022, 2023, 2024, 2025, 2026]
+        assert sum(branch["total"] for branch in BRANCHES.values()) == 840
+
+    def test_cohort_has_six_intakes_of_840_students(self):
+        assert sum(branch["total"] for branch in BRANCHES.values()) * len(YEARS) == 5040
+
+    def test_yearly_placement_counts_follow_confirmed_declining_rates(self):
+        yearly_counts = [
+            sum(allocate_placements(year, random.Random(year)).values())
+            for year in YEARS
+        ]
+        assert YEAR_PLACEMENT_RATES == {
+            2021: 70,
+            2022: 65,
+            2023: 60,
+            2024: 55,
+            2025: 50,
+            2026: 45,
+        }
+        assert yearly_counts == [588, 546, 504, 462, 420, 378]
+
+    def test_generated_login_formats_are_unique_per_student(self):
+        assert student_credentials("CSE", 2025, 1) == (
+            "cse2025std001@gmail.com",
+            "2025cse001",
+        )
+        assert student_credentials("ECE", 2026, 5) == (
+            "ece2026std005@gmail.com",
+            "2026ece005",
+        )

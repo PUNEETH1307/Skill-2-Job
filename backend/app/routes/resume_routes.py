@@ -9,7 +9,7 @@ import hashlib
 import base64
 from datetime import datetime, timezone
 
-from flask import Blueprint, jsonify, g, Response, current_app, request, send_from_directory
+from flask import Blueprint, jsonify, g, Response, current_app, request, send_from_directory, send_file
 from werkzeug.utils import secure_filename
 
 from app import db
@@ -323,27 +323,10 @@ def list_uploaded_resumes():
 
 @resume_bp.route("/uploads/<int:upload_id>/download", methods=["GET"])
 @jwt_required
-@role_required("student")
 def download_upload(upload_id: int):
-    """Download a previously uploaded resume file."""
-    user_id = g.current_user["user_id"]
-    user = db.session.get(User, user_id)
-    profile = user.profile if user else None
-    if profile is None:
-        return (
-            jsonify(
-                {
-                    "error": {
-                        "code": "NOT_FOUND",
-                        "message": "Student profile not found",
-                    }
-                }
-            ),
-            404,
-        )
-
+    """Download an uploaded resume as its owner or as placement staff."""
     upload = db.session.get(ResumeUpload, upload_id)
-    if upload is None or upload.profile_id != profile.id:
+    if upload is None:
         return (
             jsonify(
                 {
@@ -356,11 +339,26 @@ def download_upload(upload_id: int):
             404,
         )
 
-    upload_folder = current_app.config.get('UPLOAD_FOLDER')
-    return send_from_directory(
-        upload_folder,
-        upload.stored_filename,
-        as_attachment=True,
+    current_user = g.current_user
+    if current_user["role"] == "student" and upload.profile.user_id != current_user["user_id"]:
+        return jsonify({"error": {"code": "FORBIDDEN", "message": "Access denied"}}), 403
+    if current_user["role"] not in {"student", "placement_officer", "admin"}:
+        return jsonify({"error": {"code": "FORBIDDEN", "message": "Access denied"}}), 403
+
+    upload_folder = os.path.abspath(current_app.config.get('UPLOAD_FOLDER'))
+    stored_filename = upload.stored_filename.replace("/", os.sep).replace("\\", os.sep)
+    file_path = os.path.abspath(os.path.join(upload_folder, stored_filename))
+    if os.path.commonpath([upload_folder, file_path]) != upload_folder or not os.path.isfile(file_path):
+        return jsonify({
+            "error": {
+                "code": "NOT_FOUND",
+                "message": "Resume file not found",
+            }
+        }), 404
+
+    return send_file(
+        file_path,
+        as_attachment=False,
         download_name=upload.original_filename,
         mimetype=upload.content_type,
     )

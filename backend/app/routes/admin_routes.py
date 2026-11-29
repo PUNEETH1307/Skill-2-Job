@@ -893,16 +893,27 @@ def get_analytics():
 @role_required("placement_officer")
 def list_student_users():
     """Return the minimal student list needed by placement workflows."""
-    students = (
+    users = (
         User.query
-        .with_entities(User.id, User.name)
         .filter(User.role == "student", User.status == "active")
         .order_by(User.name)
         .all()
     )
+    users_data = []
+    for user in users:
+        profile = user.profile
+        users_data.append({
+            "id": profile.id if profile else user.id,
+            "user_id": user.id,
+            "name": user.name,
+            "role": "student",
+            "branch": profile.branch if profile else None,
+            "cgpa": profile.cgpa if profile else None,
+            "graduation_year": profile.graduation_year if profile else None,
+        })
     return jsonify({
-        "users": [{"id": user_id, "name": name, "role": "student"} for user_id, name in students],
-        "total": len(students),
+        "users": users_data,
+        "total": len(users_data),
     }), 200
 
 

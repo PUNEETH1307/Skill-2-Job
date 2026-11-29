@@ -518,6 +518,8 @@ class TestShortlistCandidates:
         assert scores == sorted(scores, reverse=True)
         # Alice should be first (perfect match)
         assert candidates[0]["name"] == "Alice A"
+        assert candidates[0]["branch"] == "CS"
+        assert candidates[0]["graduation_year"] == 2025
 
     def test_filters_by_cgpa(
         self, engine, seeded_taxonomy, skill_index, taxonomy_size

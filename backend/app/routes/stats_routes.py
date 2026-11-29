@@ -33,64 +33,62 @@ def get_stats():
     year_filter = request.args.get("year", type=int)
 
     # ── 1. Overview ──────────────────────────────────────────────────
+    total_students_query = StudentProfile.query
+    placed_base = db.session.query(
+        func.count(func.distinct(PlacementRecord.profile_id))
+    ).join(StudentProfile, PlacementRecord.profile_id == StudentProfile.id)
     if year_filter:
-        # Keep the overview cards aligned with the year-wise chart. A
-        # selected year represents students graduating in that year.
-        total_students = StudentProfile.query.filter_by(
+        total_students_query = total_students_query.filter_by(
             graduation_year=year_filter
-        ).count()
-    else:
-        total_students = User.query.filter_by(role="student").count()
-    placed_base = db.session.query(func.count(func.distinct(PlacementRecord.profile_id)))
-    if year_filter:
-        placed_base = placed_base.filter(
-            func.year(PlacementRecord.placement_date) == year_filter
         )
+        placed_base = placed_base.filter(StudentProfile.graduation_year == year_filter)
+    total_students = total_students_query.count()
     placed_students = placed_base.scalar() or 0
     total_companies = Company.query.count()
     placement_pct = round(placed_students / total_students * 100, 1) if total_students else 0
 
-    avg_pkg_q = db.session.query(func.avg(PlacementRecord.package_lpa))
-    max_pkg_q = db.session.query(func.max(PlacementRecord.package_lpa))
+    avg_pkg_q = db.session.query(func.avg(PlacementRecord.package_lpa)).join(
+        StudentProfile, PlacementRecord.profile_id == StudentProfile.id
+    )
+    max_pkg_q = db.session.query(func.max(PlacementRecord.package_lpa)).join(
+        StudentProfile, PlacementRecord.profile_id == StudentProfile.id
+    )
     if year_filter:
-        avg_pkg_q = avg_pkg_q.filter(func.year(PlacementRecord.placement_date) == year_filter)
-        max_pkg_q = max_pkg_q.filter(func.year(PlacementRecord.placement_date) == year_filter)
+        avg_pkg_q = avg_pkg_q.filter(StudentProfile.graduation_year == year_filter)
+        max_pkg_q = max_pkg_q.filter(StudentProfile.graduation_year == year_filter)
     avg_pkg = avg_pkg_q.scalar()
     max_pkg = max_pkg_q.scalar()
 
-    # ── 2. Yearly trend (available years through current year) ────────
-    # Keep the historical 2021 baseline, but include years outside it when
-    # profiles or placement records contain them.
+    # ── 2. Yearly trend by graduation cohort ───────────────────────────
+    # Keep the historical 2021 baseline and include any newer profile years.
     graduation_years = [
         year for (year,) in db.session.query(StudentProfile.graduation_year)
         .filter(StudentProfile.graduation_year.isnot(None))
         .distinct()
         .all()
     ]
-    placement_dates = [
-        placement_date for (placement_date,) in db.session.query(
-            PlacementRecord.placement_date
-        )
-        .filter(PlacementRecord.placement_date.isnot(None))
-        .distinct()
-        .all()
-    ]
-    placement_years = [placement_date.year for placement_date in placement_dates]
-    available_years = graduation_years + placement_years
-    first_year = min([2021, *available_years])
-    last_year = max([date.today().year, *available_years])
+    first_year = min([2021, *graduation_years])
+    last_year = max(graduation_years, default=date.today().year)
 
     yearly = []
     for yr in range(first_year, last_year + 1):
-        cnt = db.session.query(func.count(PlacementRecord.id)).filter(
-            func.year(PlacementRecord.placement_date) == yr
-        ).scalar() or 0
-        # Total students that graduated that year
+        cnt = (
+            db.session.query(
+                func.count(func.distinct(PlacementRecord.profile_id))
+            )
+            .join(StudentProfile, PlacementRecord.profile_id == StudentProfile.id)
+            .filter(StudentProfile.graduation_year == yr)
+            .scalar()
+            or 0
+        )
         total_yr = StudentProfile.query.filter_by(graduation_year=yr).count()
         rate = round(cnt / total_yr * 100, 1) if total_yr else 0
-        avg_yr = db.session.query(func.avg(PlacementRecord.package_lpa)).filter(
-            func.year(PlacementRecord.placement_date) == yr
-        ).scalar()
+        avg_yr = (
+            db.session.query(func.avg(PlacementRecord.package_lpa))
+            .join(StudentProfile, PlacementRecord.profile_id == StudentProfile.id)
+            .filter(StudentProfile.graduation_year == yr)
+            .scalar()
+        )
         yearly.append({
             "year": yr,
             "placed": cnt,
@@ -102,33 +100,29 @@ def get_stats():
     # ── 3. Branch breakdown ──────────────────────────────────────────
     branch_q = (
         db.session.query(
-            PlacementRecord.department,
-            func.count(PlacementRecord.id).label("placed"),
+            StudentProfile.branch.label("branch"),
+            func.count(func.distinct(PlacementRecord.profile_id)).label("placed"),
+            func.count(func.distinct(StudentProfile.id)).label("total"),
         )
-        .group_by(PlacementRecord.department)
+        .outerjoin(
+            PlacementRecord,
+            PlacementRecord.profile_id == StudentProfile.id,
+        )
+        .filter(StudentProfile.branch.isnot(None))
+        .group_by(StudentProfile.branch)
     )
     if year_filter:
-        branch_q = branch_q.filter(
-            func.year(PlacementRecord.placement_date) == year_filter
-        )
+        branch_q = branch_q.filter(StudentProfile.graduation_year == year_filter)
     branch_rows = branch_q.all()
-
-    # Get totals per branch
-    branch_totals = dict(
-        db.session.query(StudentProfile.branch, func.count(StudentProfile.id))
-        .group_by(StudentProfile.branch)
-        .all()
-    )
 
     branch_breakdown = []
     for row in sorted(branch_rows, key=lambda r: r.placed, reverse=True):
-        dept = row.department or "Unknown"
-        total_b = branch_totals.get(dept, row.placed)
+        dept = row.branch or "Unknown"
         branch_breakdown.append({
             "branch": dept,
             "placed": row.placed,
-            "total": total_b,
-            "rate": round(row.placed / total_b * 100, 1) if total_b else 0,
+            "total": row.total,
+            "rate": round(row.placed / row.total * 100, 1) if row.total else 0,
         })
 
     # ── 4. Company breakdown (top 15) ────────────────────────────────
@@ -140,11 +134,10 @@ def get_stats():
             func.avg(PlacementRecord.package_lpa).label("avg_pkg"),
         )
         .join(PlacementRecord, PlacementRecord.company_id == Company.id)
+        .join(StudentProfile, PlacementRecord.profile_id == StudentProfile.id)
     )
     if year_filter:
-        company_q = company_q.filter(
-            func.year(PlacementRecord.placement_date) == year_filter
-        )
+        company_q = company_q.filter(StudentProfile.graduation_year == year_filter)
     company_q = (
         company_q
         .group_by(Company.id, Company.name, Company.industry)
@@ -164,12 +157,11 @@ def get_stats():
     # ── 5. On-campus vs Off-campus ───────────────────────────────────
     campus_q = (
         db.session.query(PlacementRecord.notes, func.count(PlacementRecord.id))
+        .join(StudentProfile, PlacementRecord.profile_id == StudentProfile.id)
         .group_by(PlacementRecord.notes)
     )
     if year_filter:
-        campus_q = campus_q.filter(
-            func.year(PlacementRecord.placement_date) == year_filter
-        )
+        campus_q = campus_q.filter(StudentProfile.graduation_year == year_filter)
     on_campus = off_campus = 0
     for note, cnt in campus_q.all():
         if note and "off" in note.lower():
@@ -181,11 +173,10 @@ def get_stats():
     role_q = (
         db.session.query(JobRole.title, func.count(PlacementRecord.id).label("count"))
         .join(PlacementRecord, PlacementRecord.job_role_id == JobRole.id)
+        .join(StudentProfile, PlacementRecord.profile_id == StudentProfile.id)
     )
     if year_filter:
-        role_q = role_q.filter(
-            func.year(PlacementRecord.placement_date) == year_filter
-        )
+        role_q = role_q.filter(StudentProfile.graduation_year == year_filter)
     role_q = (
         role_q
         .group_by(JobRole.title)
@@ -199,9 +190,9 @@ def get_stats():
                   "15-20 LPA": 0, "20+ LPA": 0}
     pkg_q = db.session.query(PlacementRecord.package_lpa).filter(
         PlacementRecord.package_lpa.isnot(None)
-    )
+    ).join(StudentProfile, PlacementRecord.profile_id == StudentProfile.id)
     if year_filter:
-        pkg_q = pkg_q.filter(func.year(PlacementRecord.placement_date) == year_filter)
+        pkg_q = pkg_q.filter(StudentProfile.graduation_year == year_filter)
     for (pkg,) in pkg_q.all():
         if pkg < 5:       pkg_ranges["0-5 LPA"] += 1
         elif pkg < 10:    pkg_ranges["5-10 LPA"] += 1
@@ -231,7 +222,7 @@ def get_stats():
     )
     if year_filter:
         placed_list_q = placed_list_q.filter(
-            func.year(PlacementRecord.placement_date) == year_filter
+            StudentProfile.graduation_year == year_filter
         )
     placed_list_q = placed_list_q.order_by(PlacementRecord.placement_date.desc()).limit(50)
 

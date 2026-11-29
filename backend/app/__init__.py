@@ -70,6 +70,39 @@ def create_app(config_name='default'):
                         text("ALTER TABLE shortlist ADD COLUMN shortlist_name VARCHAR(150)")
                     )
 
+        table_alters = {
+            "student_profile": ("github_url", "VARCHAR(500)", "linkedin_url", "VARCHAR(500)"),
+            "placement_drive": ("drive_link", "VARCHAR(500)", None, None),
+        }
+        table_names = inspect(db.engine).get_table_names()
+        for table_name, (first_col, first_type, second_col, second_type) in table_alters.items():
+            if table_name not in table_names:
+                continue
+            columns = {column["name"] for column in inspect(db.engine).get_columns(table_name)}
+            alters = [(first_col, first_type)]
+            if second_col:
+                alters.append((second_col, second_type))
+            with db.engine.begin() as connection:
+                for column_name, column_type in alters:
+                    if column_name not in columns:
+                        connection.execute(text(
+                            f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_type}"
+                        ))
+
+        if "notification" in table_names:
+            notification_columns = {
+                column["name"] for column in inspect(db.engine).get_columns("notification")
+            }
+            with db.engine.begin() as connection:
+                if "drive_id" not in notification_columns:
+                    connection.execute(text(
+                        "ALTER TABLE notification ADD COLUMN drive_id INTEGER NULL"
+                    ))
+                if "target_profile_ids_json" not in notification_columns:
+                    connection.execute(text(
+                        "ALTER TABLE notification ADD COLUMN target_profile_ids_json TEXT NULL"
+                    ))
+
     # Register blueprints
     from app.routes.auth_routes import auth_bp
     app.register_blueprint(auth_bp)

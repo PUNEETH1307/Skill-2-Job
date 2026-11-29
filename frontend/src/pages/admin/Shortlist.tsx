@@ -2,11 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import api from '../../services/api';
+import { BRANCH_OPTIONS, normalizeBranchCode } from '../../utils/branches';
 
 interface Candidate {
   profile_id: number;
   name: string;
   cgpa: number;
+  branch?: string | null;
+  graduation_year?: number | null;
   compatibility_score: number;
   matched_skills: string[];
   missing_skills: string[];
@@ -29,6 +32,8 @@ interface StudentProfileView {
   backlogs_count?: number;
   dream_job?: string | null;
   expected_lpa?: number | null;
+  github_url?: string | null;
+  linkedin_url?: string | null;
   skills_json?: string | string[] | null;
   projects: Array<{ title: string; description?: string; technologies?: string; project_url?: string }>;
   certifications: Array<{ name: string; issuer?: string; issue_date?: string; certificate_url?: string | null; certificate_original_filename?: string | null }>;
@@ -61,7 +66,11 @@ export default function Shortlist() {
   const [profile, setProfile] = useState<StudentProfileView | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [candidateFilter, setCandidateFilter] = useState('');
+  const [candidateBranchFilter, setCandidateBranchFilter] = useState('all');
+  const [candidateYearFilter, setCandidateYearFilter] = useState('all');
+  const [candidateCgpaFilter, setCandidateCgpaFilter] = useState('all');
   const [candidatePage, setCandidatePage] = useState(1);
+  const [resumePreview, setResumePreview] = useState<{ url: string; name: string } | null>(null);
   const [customRoleOpen, setCustomRoleOpen] = useState(false);
   const [customRole, setCustomRole] = useState({
     company_name: '', title: '', required_skills: '', cgpa_threshold: '',
@@ -71,18 +80,30 @@ export default function Shortlist() {
 
   const filteredCandidates = useMemo(() => {
     const query = candidateFilter.trim().toLowerCase();
-    if (!query) return candidates;
     return candidates.filter((candidate) =>
-      [
+      (candidateBranchFilter === 'all' || normalizeBranchCode(candidate.branch) === candidateBranchFilter)
+      && (candidateYearFilter === 'all' || String(candidate.graduation_year) === candidateYearFilter)
+      && (
+        candidateCgpaFilter === 'all'
+        || (candidateCgpaFilter === '8plus' && candidate.cgpa >= 8)
+        || (candidateCgpaFilter === '7to8' && candidate.cgpa >= 7 && candidate.cgpa < 8)
+        || (candidateCgpaFilter === 'below7' && candidate.cgpa < 7)
+      )
+      && (!query || [
         candidate.name,
         candidate.cgpa?.toFixed(2) ?? '',
         candidate.compatibility_score.toFixed(1),
+        candidate.branch ?? '',
         ...candidate.matched_skills,
         ...candidate.missing_skills,
       ]
-        .some((value) => value.toLowerCase().includes(query))
+        .some((value) => value.toLowerCase().includes(query)))
     );
-  }, [candidates, candidateFilter]);
+  }, [candidates, candidateFilter, candidateBranchFilter, candidateYearFilter, candidateCgpaFilter]);
+  const candidateYears = useMemo(
+    () => Array.from(new Set(candidates.map(candidate => candidate.graduation_year).filter((year): year is number => year != null))).sort((a, b) => b - a),
+    [candidates]
+  );
   const candidatePageCount = Math.max(1, Math.ceil(filteredCandidates.length / candidatesPerPage));
   const visibleCandidates = filteredCandidates.slice(
     (candidatePage - 1) * candidatesPerPage,
@@ -91,7 +112,20 @@ export default function Shortlist() {
 
   useEffect(() => {
     setCandidatePage(1);
-  }, [candidateFilter, candidates.length]);
+  }, [candidateFilter, candidateBranchFilter, candidateYearFilter, candidateCgpaFilter, candidates.length]);
+
+  const previewResume = async (downloadUrl: string, filename: string) => {
+    try {
+      const response = await api.get(downloadUrl, { responseType: 'blob' });
+      if (resumePreview) window.URL.revokeObjectURL(resumePreview.url);
+      setResumePreview({
+        url: window.URL.createObjectURL(response.data),
+        name: filename,
+      });
+    } catch {
+      setError('Unable to preview the resume. Please try again.');
+    }
+  };
 
   useEffect(() => {
     if (!profile) return;
@@ -362,14 +396,36 @@ export default function Shortlist() {
             </button>
           </div>
           <div className="shortlist-filters">
-            <label className="label" htmlFor="candidate-filter">Filter candidates</label>
-            <input
-              id="candidate-filter"
-              className="input"
-              value={candidateFilter}
-              onChange={(event) => setCandidateFilter(event.target.value)}
-              placeholder="Search by name or skill..."
-            />
+            <label className="label" htmlFor="candidate-filter">
+              Search candidates
+              <input
+                id="candidate-filter"
+                className="input"
+                value={candidateFilter}
+                onChange={(event) => setCandidateFilter(event.target.value)}
+                placeholder="Search name or skill..."
+              />
+            </label>
+            <label className="label">Branch
+              <select className="input" value={candidateBranchFilter} onChange={(event) => setCandidateBranchFilter(event.target.value)}>
+                <option value="all">All branches</option>
+                {BRANCH_OPTIONS.map((branch) => <option key={branch.code} value={branch.code}>{branch.code}</option>)}
+              </select>
+            </label>
+            <label className="label">Graduation year
+              <select className="input" value={candidateYearFilter} onChange={(event) => setCandidateYearFilter(event.target.value)}>
+                <option value="all">All years</option>
+                {candidateYears.map((year) => <option key={year} value={year}>{year}</option>)}
+              </select>
+            </label>
+            <label className="label">CGPA
+              <select className="input" value={candidateCgpaFilter} onChange={(event) => setCandidateCgpaFilter(event.target.value)}>
+                <option value="all">Any CGPA</option>
+                <option value="8plus">8.0 and above</option>
+                <option value="7to8">7.0 to below 8.0</option>
+                <option value="below7">Below 7.0</option>
+              </select>
+            </label>
           </div>
           <div className="table-wrapper">
             <table className="table">
@@ -383,6 +439,7 @@ export default function Shortlist() {
                     />
                   </th>
                   <th>Name</th>
+                  <th>Branch</th>
                   <th>CGPA</th>
                   <th>Score</th>
                   <th>Matched Skills</th>
@@ -401,6 +458,7 @@ export default function Shortlist() {
                       />
                     </td>
                     <td>{c.name}</td>
+                    <td>{normalizeBranchCode(c.branch) || '—'}</td>
                     <td>{c.cgpa?.toFixed(2) ?? '—'}</td>
                     <td>
                       {c.compatibility_score.toFixed(1)}%
@@ -521,7 +579,7 @@ export default function Shortlist() {
                 <div>
                   <h3>{profile.student?.name || 'Student'}</h3>
                   <p>{profile.student?.email}{profile.student?.phone ? ` · ${profile.student.phone}` : ''}</p>
-                  <p>{profile.degree || 'Degree'} · {profile.branch || 'Branch'}</p>
+                  <p>{profile.degree || 'Degree'} · {normalizeBranchCode(profile.branch) || 'Branch'}</p>
                 </div>
               </div>
               <div className="student-profile-grid">
@@ -533,6 +591,10 @@ export default function Shortlist() {
               <section className="student-profile-section">
                 <h3>Career Goals</h3>
                 <p><strong>{profile.dream_job || '—'}</strong> · Expected LPA: {profile.expected_lpa ?? '—'}</p>
+                <div className="profile-social-links">
+                  {profile.github_url && <a href={profile.github_url} target="_blank" rel="noreferrer">GitHub ↗</a>}
+                  {profile.linkedin_url && <a href={profile.linkedin_url} target="_blank" rel="noreferrer">LinkedIn ↗</a>}
+                </div>
               </section>
               <section className="student-profile-section">
                 <h3>Projects</h3>
@@ -561,10 +623,22 @@ export default function Shortlist() {
               <section className="student-profile-section">
                 <h3>Resumes</h3>
                 {profile.resume_uploads.length ? profile.resume_uploads.map((resume) => (
-                  <a className="student-profile-file" key={resume.id} href={`${api.defaults.baseURL}${resume.download_url}`} target="_blank" rel="noreferrer">
+                  <button type="button" className="student-profile-file" key={resume.id} onClick={() => void previewResume(resume.download_url, resume.original_filename)}>
                     {resume.resume_variant === 'photo' ? 'With photo' : 'Without photo'} · {resume.original_filename}
-                  </a>
+                  </button>
                 )) : <p className="muted-text">No resumes uploaded.</p>}
+                {resumePreview && (
+                  <div className="resume-preview-panel">
+                    <div className="resume-preview-header">
+                      <strong>{resumePreview.name}</strong>
+                      <button type="button" className="student-profile-close" onClick={() => {
+                        window.URL.revokeObjectURL(resumePreview.url);
+                        setResumePreview(null);
+                      }}>×</button>
+                    </div>
+                    <iframe className="resume-preview-frame" src={resumePreview.url} title="Student resume preview" />
+                  </div>
+                )}
               </section>
             </>
           )}

@@ -218,14 +218,14 @@ export default function Resume() {
     finally { setUploading(false); }
   };
 
-  const handleUploadedDownload = async (id: number, name: string) => {
+  const handleUploadedPreview = async (id: number) => {
     try {
       const res = await api.get(`/resume/uploads/${id}/download`, { responseType: 'blob' });
       const url = window.URL.createObjectURL(new Blob([res.data]));
-      const a = document.createElement('a'); a.href = url; a.download = name;
-      document.body.appendChild(a); a.click();
-      window.URL.revokeObjectURL(url); document.body.removeChild(a);
-    } catch { setError('Download failed.'); }
+      if (previewUrl) window.URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(url);
+      setStep('done');
+    } catch { setError('Unable to preview the resume.'); }
   };
 
   return (
@@ -503,8 +503,8 @@ export default function Resume() {
                     <td>{new Date(u.uploaded_at).toLocaleString()}</td>
                     <td>
                       <button className="btn btn-sm btn-secondary"
-                        onClick={() => handleUploadedDownload(u.id, u.original_filename)}>
-                        Download
+                        onClick={() => handleUploadedPreview(u.id)}>
+                        Preview
                       </button>
                     </td>
                   </tr>

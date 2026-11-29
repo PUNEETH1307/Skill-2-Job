@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import api from '../../services/api';
 import { useToast } from '../../components/Toast';
 import { AxiosError } from 'axios';
+import { BRANCH_OPTIONS, normalizeBranchCode } from '../../utils/branches';
 
 interface ProjectEntry {
   id?: number;
@@ -30,6 +31,8 @@ interface ProfileData {
   backlogs_count: string;
   dream_job: string;
   expected_lpa: string;
+  github_url: string;
+  linkedin_url: string;
   skills: string[];
   projects: ProjectEntry[];
   certifications: CertificationEntry[];
@@ -72,6 +75,8 @@ export default function Profile() {
     backlogs_count: '0',
     dream_job: '',
     expected_lpa: '',
+    github_url: '',
+    linkedin_url: '',
     skills: [],
     projects: [],
     certifications: [],
@@ -93,6 +98,7 @@ export default function Profile() {
     photo: null, no_photo: null,
   });
   const [resumeVariantUploading, setResumeVariantUploading] = useState<'photo' | 'no_photo' | null>(null);
+  const [resumePreview, setResumePreview] = useState<{ url: string; name: string } | null>(null);
 
   useEffect(() => {
     const fetchProfile = async () => {
@@ -102,12 +108,14 @@ export default function Profile() {
         setForm({
           institution: d.institution ?? '',
           degree: d.degree ?? '',
-          branch: d.branch ?? '',
+          branch: normalizeBranchCode(d.branch),
           cgpa: d.cgpa != null ? String(d.cgpa) : '',
           graduation_year: d.graduation_year != null ? String(d.graduation_year) : '',
           backlogs_count: d.backlogs_count != null ? String(d.backlogs_count) : '0',
           dream_job: d.dream_job ?? '',
           expected_lpa: d.expected_lpa != null ? String(d.expected_lpa) : '',
+          github_url: d.github_url ?? '',
+          linkedin_url: d.linkedin_url ?? '',
           skills: Array.isArray(d.skills_json) ? d.skills_json : (d.skills_json ? tryParseSkills(d.skills_json) : []),
           projects: Array.isArray(d.projects) ? d.projects : [],
           certifications: Array.isArray(d.certifications) ? d.certifications : [],
@@ -229,6 +237,8 @@ export default function Profile() {
         backlogs_count: parseInt(form.backlogs_count, 10) || 0,
         dream_job: form.dream_job || null,
         expected_lpa: form.expected_lpa.trim() ? parseFloat(form.expected_lpa) : null,
+        github_url: form.github_url.trim() || null,
+        linkedin_url: form.linkedin_url.trim() || null,
         skills: form.skills,
         projects: form.projects,
         certifications: form.certifications,
@@ -289,12 +299,14 @@ export default function Profile() {
       setForm({
         institution: extracted.institution || '',
         degree: extracted.degree || '',
-        branch: extracted.branch || '',
+        branch: normalizeBranchCode(extracted.branch),
         cgpa: extracted.cgpa != null ? String(extracted.cgpa) : '',
         graduation_year: extracted.graduation_year != null ? String(extracted.graduation_year) : '',
         backlogs_count: '0',
         dream_job: '',
         expected_lpa: '',
+        github_url: '',
+        linkedin_url: '',
         skills: Array.isArray(extracted.skills) ? extracted.skills : [],
         projects: Array.isArray(extracted.projects) ? extracted.projects : [],
         certifications: Array.isArray(extracted.certifications) ? extracted.certifications : [],
@@ -357,6 +369,16 @@ export default function Profile() {
       setErrors({ general: err instanceof AxiosError ? err.response?.data?.error?.message ?? 'Resume upload failed.' : 'Resume upload failed.' });
     } finally {
       setResumeVariantUploading(null);
+    }
+  };
+
+  const previewResume = async (downloadUrl: string, filename: string) => {
+    try {
+      const response = await api.get(downloadUrl, { responseType: 'blob' });
+      if (resumePreview) window.URL.revokeObjectURL(resumePreview.url);
+      setResumePreview({ url: window.URL.createObjectURL(response.data), name: filename });
+    } catch {
+      setErrors({ general: 'Failed to preview the resume.' });
     }
   };
 
@@ -528,9 +550,14 @@ export default function Profile() {
 
           <div className="field">
             <label htmlFor="branch" className="label">Branch</label>
-            <input id="branch" type="text" value={form.branch}
+            <select id="branch" value={form.branch}
               onChange={(e) => setForm({ ...form, branch: e.target.value })}
-              className={`input${errors.branch ? ' input-error' : ''}`} />
+              className={`input${errors.branch ? ' input-error' : ''}`}>
+              <option value="">Select branch</option>
+              {BRANCH_OPTIONS.map((branch) => (
+                <option key={branch.code} value={branch.code}>{branch.code}</option>
+              ))}
+            </select>
             {errors.branch && <span className="field-error">{errors.branch}</span>}
           </div>
 
@@ -582,6 +609,22 @@ export default function Profile() {
               onChange={(e) => setForm({ ...form, expected_lpa: e.target.value })}
               className={`input${errors.expected_lpa ? ' input-error' : ''}`} />
             {errors.expected_lpa && <span className="field-error">{errors.expected_lpa}</span>}
+          </div>
+
+          <div className="field">
+            <label htmlFor="github_url" className="label">GitHub Profile</label>
+            <input id="github_url" type="url" value={form.github_url}
+              placeholder="https://github.com/your-username"
+              onChange={(e) => setForm({ ...form, github_url: e.target.value })}
+              className="input" />
+          </div>
+
+          <div className="field">
+            <label htmlFor="linkedin_url" className="label">LinkedIn Profile</label>
+            <input id="linkedin_url" type="url" value={form.linkedin_url}
+              placeholder="https://linkedin.com/in/your-profile"
+              onChange={(e) => setForm({ ...form, linkedin_url: e.target.value })}
+              className="input" />
           </div>
         </div>
 
@@ -705,13 +748,25 @@ export default function Profile() {
                   {resumeVariantUploading === variant ? 'Uploading...' : 'Upload / Replace'}
                 </button>
                 {current && (
-                  <a href={`${api.defaults.baseURL}${current.download_url}`} target="_blank" rel="noreferrer">
+                  <button type="button" className="btn btn-link" onClick={() => void previewResume(current.download_url, current.original_filename)}>
                     Current: {current.original_filename} ({current.source})
-                  </a>
+                  </button>
                 )}
               </div>
             );
           })}
+          {resumePreview && (
+            <div className="resume-preview-panel">
+              <div className="resume-preview-header">
+                <strong>{resumePreview.name}</strong>
+                <button type="button" className="student-profile-close" onClick={() => {
+                  window.URL.revokeObjectURL(resumePreview.url);
+                  setResumePreview(null);
+                }}>×</button>
+              </div>
+              <iframe className="resume-preview-frame" src={resumePreview.url} title="Resume preview" />
+            </div>
+          )}
         </div>
 
         <button type="submit" disabled={saving} className="btn btn-success btn-block mt-1">

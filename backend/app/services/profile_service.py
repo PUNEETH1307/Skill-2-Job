@@ -125,6 +125,11 @@ def create_or_update_profile(user_id: int, data: dict) -> dict:
                 raise ValueError({"expected_lpa": "expected_lpa must be between 0.0 and 100.0"})
         profile.expected_lpa = expected_lpa
 
+    if "github_url" in data:
+        profile.github_url = str(data["github_url"]).strip() if data["github_url"] else None
+    if "linkedin_url" in data:
+        profile.linkedin_url = str(data["linkedin_url"]).strip() if data["linkedin_url"] else None
+
     # ---- 4. Handle skills ----
     skills = data.get("skills")
     if skills is not None:

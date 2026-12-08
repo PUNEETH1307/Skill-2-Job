@@ -13,6 +13,7 @@ from app.models.models import (  # noqa: F401
     DriveRegistration,
     PlacementDrive,
     DriveShortlist,
+    MissedDriveWaiver,
     Shortlist,
     SkillTaxonomy,
     UncategorizedSkill,

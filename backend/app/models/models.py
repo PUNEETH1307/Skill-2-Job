@@ -402,6 +402,7 @@ class PlacementDrive(db.Model):
     registration_deadline = db.Column(db.DateTime, nullable=True)
     drive_date = db.Column(db.Date, nullable=False)
     drive_time = db.Column(db.String(30), nullable=True)
+    drive_end_time = db.Column(db.Time, nullable=True)
     attendance_code = db.Column(db.String(50), nullable=False)
     drive_link = db.Column(db.String(500), nullable=True)
     status = db.Column(db.String(20), nullable=False, default="open")
@@ -436,6 +437,7 @@ class PlacementDrive(db.Model):
             "registration_deadline": self.registration_deadline.isoformat() if self.registration_deadline else None,
             "drive_date": self.drive_date.isoformat() if self.drive_date else None,
             "drive_time": self.drive_time,
+            "drive_end_time": self.drive_end_time.isoformat(timespec="minutes") if self.drive_end_time else None,
             "drive_link": self.drive_link,
             "status": self.status,
         }
@@ -469,6 +471,48 @@ class DriveShortlist(db.Model):
             "graduation_year": self.profile.graduation_year if self.profile else None,
             "compatibility_score": self.compatibility_score,
             "status": self.status,
+        }
+
+
+class MissedDriveWaiver(db.Model):
+    """Audit record for an officer clearing a student's missed-drive blocks."""
+
+    __tablename__ = "missed_drive_waiver"
+
+    id = db.Column(db.Integer, primary_key=True)
+    profile_id = db.Column(
+        db.Integer,
+        db.ForeignKey("student_profile.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    drive_id = db.Column(
+        db.Integer,
+        db.ForeignKey("placement_drive.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    approved_by_user_id = db.Column(
+        db.Integer,
+        db.ForeignKey("user.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    reason = db.Column(db.String(500), nullable=False)
+    waived_blocks = db.Column(db.Integer, nullable=False)
+    approved_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    profile = db.relationship("StudentProfile")
+    drive = db.relationship("PlacementDrive")
+    approver = db.relationship("User")
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "profile_id": self.profile_id,
+            "drive_id": self.drive_id,
+            "approved_by_user_id": self.approved_by_user_id,
+            "approved_by_name": self.approver.name if self.approver else None,
+            "reason": self.reason,
+            "waived_blocks": self.waived_blocks,
+            "approved_at": self.approved_at.isoformat() if self.approved_at else None,
         }
 
 

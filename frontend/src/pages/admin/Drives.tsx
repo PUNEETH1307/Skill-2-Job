@@ -5,7 +5,7 @@ import { BRANCH_OPTIONS, normalizeBranchCode } from '../../utils/branches';
 
 interface Company { id: number; name: string; }
 interface Role { id: number; title: string; company_id: number; }
-interface Drive { id: number; title: string; company_name: string; job_title: string; drive_date: string; status: string; minimum_cgpa: number; drive_link?: string | null; }
+interface Drive { id: number; title: string; company_name: string; job_title: string; drive_date: string; drive_end_time?: string | null; status: string; minimum_cgpa: number; drive_link?: string | null; }
 interface StudentOption {
   id: number;
   name: string;
@@ -37,7 +37,7 @@ export default function Drives() {
   const [studentSearch, setStudentSearch] = useState(''); const [eligibilityFilter, setEligibilityFilter] = useState<'all' | 'eligible' | 'not_eligible'>('all'); const [studentPage, setStudentPage] = useState(1);
   const [profile, setProfile] = useState<StudentProfileView | null>(null); const [profileLoading, setProfileLoading] = useState(false);
   const [resumePreview, setResumePreview] = useState<{ url: string; name: string } | null>(null);
-  const [form, setForm] = useState({ company_id: '', job_role_id: '', title: '', description: '', job_description: '', package_lpa: '', location: '', eligibility_criteria: '', minimum_cgpa: '8', years: '2027', no_backlogs_required: true, registration_deadline: '', drive_date: '', drive_time: '', attendance_code: '', drive_link: '' });
+  const [form, setForm] = useState({ company_id: '', job_role_id: '', title: '', description: '', job_description: '', package_lpa: '', location: '', eligibility_criteria: '', minimum_cgpa: '8', years: '2027', no_backlogs_required: true, registration_deadline: '', drive_date: '', drive_time: '', drive_end_time: '', attendance_code: '', drive_link: '' });
   const [sendTo, setSendTo] = useState<'all_students' | 'named_shortlist' | 'individual'>('all_students');
   const [namedShortlists, setNamedShortlists] = useState<NamedShortlist[]>([]);
   const [selectedShortlistName, setSelectedShortlistName] = useState('');
@@ -48,6 +48,7 @@ export default function Drives() {
   const [yearFilter, setYearFilter] = useState('all');
   const [cgpaFilter, setCgpaFilter] = useState('all');
   const [studentListPage, setStudentListPage] = useState(1);
+  const [waiverReasons, setWaiverReasons] = useState<Record<number, string>>({});
   const studentsPerPage = 25;
   const filteredStudents = useMemo(() => {
     const students = shortlist?.eligible_candidates ?? [];
@@ -115,7 +116,7 @@ export default function Drives() {
         shortlist_name: sendTo === 'named_shortlist' ? selectedShortlistName : null,
         target_profile_ids: sendTo === 'individual' ? Array.from(publishIndividualIds) : [],
       });
-      setForm({ ...form, title: '', description: '', job_description: '', package_lpa: '', location: '', eligibility_criteria: '', registration_deadline: '', drive_date: '', drive_time: '', attendance_code: '', drive_link: '' });
+      setForm({ ...form, title: '', description: '', job_description: '', package_lpa: '', location: '', eligibility_criteria: '', registration_deadline: '', drive_date: '', drive_time: '', drive_end_time: '', attendance_code: '', drive_link: '' });
       setSendTo('all_students');
       setSelectedShortlistName('');
       setPublishIndividualIds(new Set());
@@ -127,6 +128,19 @@ export default function Drives() {
   const showShortlist = async (id: number) => { setSelected(id); setStudentPage(1); setStudentSearch(''); setEligibilityFilter('all'); const response = await api.get(`/placements/drive-management/${id}/shortlist`); setShortlist(response.data); };
   const toggle = async (driveId: number, profileId: number, active: boolean) => { if (active) await api.delete(`/placements/drive-management/${driveId}/shortlist`, { data: { profile_id: profileId } }); else await api.post(`/placements/drive-management/${driveId}/shortlist`, { profile_id: profileId }); await showShortlist(driveId); };
   const removeRegistration = async (driveId: number, profileId: number) => { await api.delete(`/placements/drive-management/${driveId}/registrations/${profileId}`); await showShortlist(driveId); };
+  const approveMissedDriveWaiver = async (driveId: number, profileId: number) => {
+    setError('');
+    try {
+      await api.post(`/placements/drive-management/${driveId}/missed-drive-waivers`, {
+        profile_id: profileId,
+        reason: waiverReasons[profileId] ?? '',
+      });
+      setWaiverReasons({ ...waiverReasons, [profileId]: '' });
+      await showShortlist(driveId);
+    } catch (err: any) {
+      setError(err.response?.data?.error?.message ?? 'Unable to approve the missed-drive exception.');
+    }
+  };
   const viewProfile = async (profileId: number) => { setProfileLoading(true); setError(''); try { const response = await api.get(`/admin/students/${profileId}/profile`); setProfile(response.data); } catch (err: any) { setError(err.response?.data?.error?.message ?? 'Unable to load student profile.'); } finally { setProfileLoading(false); } };
   const previewResume = async (downloadUrl: string, filename: string) => {
     try {
@@ -147,7 +161,7 @@ export default function Drives() {
       <label className="label-col">Job Role<select className="input" value={form.job_role_id} onChange={e => setForm({ ...form, job_role_id: e.target.value })} required><option value="">Select role</option>{roles.filter(r => !form.company_id || r.company_id === Number(form.company_id)).map(r => <option key={r.id} value={r.id}>{r.title}</option>)}</select></label>
       <label className="label-col">Drive title<input className="input" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="Aven Hospitality - Registered Students List" required /></label>
       <label className="label-col">Drive date<input type="date" className="input" value={form.drive_date} onChange={e => setForm({ ...form, drive_date: e.target.value })} required /></label><label className="label-col">Registration deadline<input type="datetime-local" className="input" value={form.registration_deadline} onChange={e => setForm({ ...form, registration_deadline: e.target.value })} /></label>
-      <label className="label-col">Time<input className="input" value={form.drive_time} onChange={e => setForm({ ...form, drive_time: e.target.value })} /></label><label className="label-col">Location<input className="input" value={form.location} onChange={e => setForm({ ...form, location: e.target.value })} /></label>
+      <label className="label-col">Drive start time (IST)<input className="input" value={form.drive_time} onChange={e => setForm({ ...form, drive_time: e.target.value })} /></label><label className="label-col">Drive end time (IST)<input type="time" className="input" value={form.drive_end_time} onChange={e => setForm({ ...form, drive_end_time: e.target.value })} required /></label><label className="label-col">Location<input className="input" value={form.location} onChange={e => setForm({ ...form, location: e.target.value })} /></label>
       <label className="label-col">Minimum CGPA<input type="number" step="0.1" className="input" value={form.minimum_cgpa} onChange={e => setForm({ ...form, minimum_cgpa: e.target.value })} /></label><label className="label-col">Passed-out years<input className="input" value={form.years} onChange={e => setForm({ ...form, years: e.target.value })} placeholder="2027, 2028" /></label>
       <label className="label-col">Package (LPA)<input type="number" step="0.1" className="input" value={form.package_lpa} onChange={e => setForm({ ...form, package_lpa: e.target.value })} /></label><label className="label-col">Attendance code<input className="input" value={form.attendance_code} onChange={e => setForm({ ...form, attendance_code: e.target.value })} required /></label><label className="label-col">Drive / Meeting Link<input type="url" className="input" value={form.drive_link} onChange={e => setForm({ ...form, drive_link: e.target.value })} placeholder="https://meet.google.com/..." /></label>
     </div>
@@ -228,10 +242,16 @@ export default function Drives() {
                     <tr key={student.profile_id}>
                       <td><button className="btn btn-link" onClick={() => void viewProfile(student.profile_id)}>{student.student_name}</button></td>
                       <td>{student.cgpa ?? 'Not provided'}</td><td>{student.graduation_year ?? 'Not provided'}</td>
-                      <td>{student.eligible ? 'Eligible' : student.eligibility_reasons.join(' ')}</td>
+                      <td>{student.eligible ? 'Eligible' : student.eligibility_reasons.join(' ')}{student.missed_drive_blocks > 0 && <div>Missed-drive blocks: {student.missed_drive_blocks}</div>}</td>
                       <td>{student.registered ? `${student.registration_status}${student.attended ? ' · Attended' : ''}` : 'Not registered'}</td>
                       <td><button className="btn btn-sm" disabled={!student.eligible && !student.shortlisted} onClick={() => void toggle(d.id, student.profile_id, student.shortlisted)}>{student.shortlisted ? 'Remove' : student.registered ? 'Add to shortlist' : student.eligible ? 'Add' : 'Ineligible'}</button></td>
-                      <td>{student.registered && <button className="btn btn-danger btn-sm" onClick={() => void removeRegistration(d.id, student.profile_id)}>Remove registration</button>}</td>
+                      <td>
+                        {student.registered && <button className="btn btn-danger btn-sm" onClick={() => void removeRegistration(d.id, student.profile_id)}>Remove registration</button>}
+                        {student.missed_drive_blocks > 0 && <div className="form-grid">
+                          <input className="input" aria-label={`Reason for missed-drive exception for ${student.student_name}`} placeholder="Reason for exception" value={waiverReasons[student.profile_id] ?? ''} onChange={event => setWaiverReasons({ ...waiverReasons, [student.profile_id]: event.target.value })} />
+                          <button type="button" className="btn btn-primary btn-sm" disabled={!waiverReasons[student.profile_id]?.trim()} onClick={() => void approveMissedDriveWaiver(d.id, student.profile_id)}>Approve exception</button>
+                        </div>}
+                      </td>
                     </tr>
                   ))}</tbody>
                 </table>

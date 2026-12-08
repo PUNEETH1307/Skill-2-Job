@@ -4,7 +4,8 @@ Provides endpoints for recording confirmed placements, listing them,
 and updating placement details. Accessible by placement officers and admins.
 """
 
-from datetime import date as date_type, datetime, timezone
+from datetime import date as date_type, datetime, time as time_type, timezone
+from zoneinfo import ZoneInfo
 
 from flask import Blueprint, g, jsonify, request
 from sqlalchemy.orm import joinedload
@@ -12,11 +13,12 @@ from sqlalchemy.orm import joinedload
 from app import db
 from app.models import (
     PlacementRecord, StudentProfile, JobRole, Company, User, DriveRegistration,
-    PlacementDrive, DriveShortlist, Notification, Shortlist,
+    PlacementDrive, DriveShortlist, MissedDriveWaiver, Notification, Shortlist,
 )
 from app.utils.auth_decorator import jwt_required, role_required
 
 placement_bp = Blueprint("placements", __name__, url_prefix="/api/placements")
+INSTITUTION_TIMEZONE = ZoneInfo("Asia/Kolkata")
 
 
 @placement_bp.route("/drives", methods=["GET"])
@@ -33,11 +35,17 @@ def list_student_drives():
     for drive in PlacementDrive.query.filter(
         PlacementDrive.status == "open"
     ).order_by(PlacementDrive.drive_date.desc()).all():
+        now = datetime.now(timezone.utc)
         item = drive.to_dict()
         item["registration"] = registrations.get(drive.id).to_dict() if registrations.get(drive.id) else None
         item["blocked"] = profile.missed_drive_blocks > 0
+        item["missed_drive_blocks"] = profile.missed_drive_blocks
         item["eligible"], item["eligibility_reasons"] = _drive_eligibility(profile, drive)
-        item["deadline_passed"] = bool(drive.registration_deadline and drive.registration_deadline < datetime.now(timezone.utc).replace(tzinfo=None))
+        item["drive_ended"] = _drive_end_datetime(drive) <= now
+        item["deadline_passed"] = bool(
+            drive.registration_deadline
+            and drive.registration_deadline < now.replace(tzinfo=None)
+        )
         drives.append(item)
     return jsonify({"missed_drive_blocks": profile.missed_drive_blocks, "drives": drives}), 200
 
@@ -52,13 +60,19 @@ def register_for_drive(job_role_id):
     if profile is None or drive is None or drive.status != "open":
         return jsonify({"error": {"code": "NOT_FOUND", "message": "Active drive not found", "fields": {}}}), 404
     _finalize_missed_drives(profile)
+    if _drive_end_datetime(drive) <= datetime.now(timezone.utc):
+        return jsonify({"error": {"code": "DRIVE_ENDED", "message": "Registration is closed because this drive has ended.", "fields": {}}}), 403
     eligible, eligibility_reasons = _drive_eligibility(profile, drive)
+    if profile.missed_drive_blocks > 0:
+        return jsonify({"error": {
+            "code": "DRIVE_BLOCKED",
+            "message": f"Registration is unavailable. You have {profile.missed_drive_blocks} missed-drive block(s) remaining.",
+            "fields": {"eligibility_reasons": eligibility_reasons},
+        }}), 403
     if not eligible:
         return jsonify({"error": {"code": "NOT_ELIGIBLE", "message": "You do not meet this drive's eligibility criteria.", "fields": {"eligibility_reasons": eligibility_reasons}}}), 403
     if drive.registration_deadline and drive.registration_deadline < datetime.now(timezone.utc).replace(tzinfo=None):
         return jsonify({"error": {"code": "DEADLINE_PASSED", "message": "The registration deadline for this drive has passed.", "fields": {}}}), 403
-    if profile.missed_drive_blocks > 0:
-        return jsonify({"error": {"code": "DRIVE_BLOCKED", "message": f"Registration is unavailable. You missed a previous eligible drive and are blocked from the next {profile.missed_drive_blocks} drive(s).", "fields": {}}}), 403
     registration = DriveRegistration.query.filter_by(profile_id=profile.id, drive_id=drive.id).first()
     if registration is None:
         registration = DriveRegistration(profile_id=profile.id, job_role_id=drive.job_role_id, drive_id=drive.id)
@@ -76,6 +90,15 @@ def attend_drive(drive_id):
     registration = DriveRegistration.query.filter_by(profile_id=profile.id if profile else None, drive_id=drive_id).first()
     if not profile or not drive or not registration:
         return jsonify({"error": {"code": "NOT_FOUND", "message": "Drive registration not found", "fields": {}}}), 404
+    _finalize_missed_drives(profile, drive=drive)
+    if registration.attended:
+        return jsonify(registration.to_dict()), 200
+    if registration.status != "registered":
+        return jsonify({"error": {
+            "code": "ATTENDANCE_CLOSED",
+            "message": "Attendance can no longer be marked because the drive has ended.",
+            "fields": {"registration_status": registration.status},
+        }}), 409
     code = (request.get_json(silent=True) or {}).get("attendance_code", "").strip()
     if code != drive.attendance_code:
         return jsonify({"error": {"code": "INVALID_CODE", "message": "Attendance code is incorrect.", "fields": {}}}), 400
@@ -120,6 +143,12 @@ def _drive_eligibility(profile, drive):
                 f"you are not allowed to attend this drive offering {_format_lpa(drive.package_lpa)}. "
                 f"You are only allowed to attend drives offering {_format_lpa(minimum_package)} and above."
             )
+    if profile.missed_drive_blocks > 0:
+        reasons.append(
+            "You did not verify attendance for a registered eligible placement drive. "
+            f"Your missed-drive restriction covers the next {profile.missed_drive_blocks} drive(s). "
+            "Contact a placement officer to request an exception."
+        )
     return not reasons, reasons
 
 
@@ -128,27 +157,51 @@ def _format_lpa(package_lpa):
     return f"₹{package_lpa:g} LPA"
 
 
-def _finalize_missed_drives(profile):
-    """Automatically apply the policy block after a registered drive ends."""
-    today = datetime.now(timezone.utc).date()
-    registrations = DriveRegistration.query.filter_by(profile_id=profile.id).all()
+def _drive_end_datetime(drive):
+    """Return a drive's end time in UTC, using end-of-day for legacy drives."""
+    end_time = drive.drive_end_time or time_type.max
+    return datetime.combine(
+        drive.drive_date,
+        end_time,
+        tzinfo=INSTITUTION_TIMEZONE,
+    ).astimezone(timezone.utc)
+
+
+def _finalize_missed_drives(profile=None, drive=None, now=None):
+    """Apply missed-drive blocks once registered attendance windows have ended."""
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    else:
+        now = now.astimezone(timezone.utc)
+
+    registrations_query = DriveRegistration.query.filter(
+        DriveRegistration.status == "registered",
+        DriveRegistration.attended.is_(False),
+    )
+    if profile is not None:
+        registrations_query = registrations_query.filter_by(profile_id=profile.id)
+    if drive is not None:
+        registrations_query = registrations_query.filter_by(drive_id=drive.id)
+
+    registrations = registrations_query.with_for_update().all()
     missed_count = 0
 
     for registration in registrations:
-        drive = registration.drive
         if (
-            drive is not None
-            and drive.drive_date < today
-            and registration.status == "registered"
-            and not registration.attended
+            registration.drive is not None
+            and _drive_end_datetime(registration.drive) <= now
         ):
             registration.status = "missed"
-            registration.marked_at = datetime.now(timezone.utc)
+            registration.marked_at = now
+            registration.profile.missed_drive_blocks = (
+                registration.profile.missed_drive_blocks or 0
+            ) + 2
             missed_count += 1
 
     if missed_count:
-        profile.missed_drive_blocks += missed_count * 2
         db.session.commit()
+    return missed_count
 
 
 @placement_bp.route("/drive-management", methods=["GET", "POST"])
@@ -166,6 +219,14 @@ def manage_drives():
         drive_date = date_type.fromisoformat(data["drive_date"])
     except ValueError:
         return jsonify({"error": {"code": "VALIDATION_ERROR", "message": "drive_date must use YYYY-MM-DD.", "fields": {}}}), 400
+    try:
+        drive_end_time = time_type.fromisoformat(data["drive_end_time"])
+    except (KeyError, TypeError, ValueError):
+        return jsonify({"error": {
+            "code": "VALIDATION_ERROR",
+            "message": "A valid drive_end_time in HH:MM format is required (IST).",
+            "fields": {"drive_end_time": "Required; use HH:MM"},
+        }}), 400
     drive = PlacementDrive(
         company_id=data["company_id"], job_role_id=data["job_role_id"], title=data["title"].strip(),
         description=data.get("description"), job_description=data.get("job_description"),
@@ -174,7 +235,8 @@ def manage_drives():
         allowed_graduation_years_json=__import__("json").dumps(data.get("allowed_graduation_years", [])),
         no_backlogs_required=bool(data.get("no_backlogs_required")), drive_date=drive_date,
         registration_deadline=datetime.fromisoformat(data["registration_deadline"]) if data.get("registration_deadline") else None,
-        drive_time=data.get("drive_time"), attendance_code=data["attendance_code"].strip(),
+        drive_time=data.get("drive_time"), drive_end_time=drive_end_time,
+        attendance_code=data["attendance_code"].strip(),
         drive_link=data.get("drive_link"),
         status="open",
     )
@@ -244,6 +306,19 @@ def update_drive(drive_id):
     for field in ("title", "description", "job_description", "package_lpa", "location", "eligibility_criteria", "minimum_cgpa", "no_backlogs_required", "drive_time", "attendance_code", "drive_link", "status"):
         if field in data:
             setattr(drive, field, data[field])
+    if "drive_end_time" in data:
+        try:
+            drive.drive_end_time = (
+                time_type.fromisoformat(data["drive_end_time"])
+                if data["drive_end_time"]
+                else None
+            )
+        except (TypeError, ValueError):
+            return jsonify({"error": {
+                "code": "VALIDATION_ERROR",
+                "message": "drive_end_time must use HH:MM format (IST).",
+                "fields": {"drive_end_time": "Use HH:MM"},
+            }}), 400
     if "allowed_graduation_years" in data:
         drive.allowed_graduation_years_json = __import__("json").dumps(data["allowed_graduation_years"])
     if "drive_date" in data:
@@ -260,6 +335,7 @@ def manage_drive_shortlist(drive_id):
     if not drive:
         return jsonify({"error": {"code": "NOT_FOUND", "message": "Drive not found", "fields": {}}}), 404
     if request.method == "GET":
+        _finalize_missed_drives()
         eligible = StudentProfile.query.all()
         current = {item.profile_id: item for item in drive.shortlists}
         registrations = {
@@ -275,6 +351,7 @@ def manage_drive_shortlist(drive_id):
                     "graduation_year": p.graduation_year,
                     "branch": p.branch,
                     "backlogs_count": p.backlogs_count,
+                    "missed_drive_blocks": p.missed_drive_blocks,
                     "eligible": _drive_eligibility(p, drive)[0],
                     "eligibility_reasons": _drive_eligibility(p, drive)[1],
                     "registered": p.id in registrations,
@@ -308,6 +385,60 @@ def manage_drive_shortlist(drive_id):
         item = DriveShortlist(drive_id=drive_id, profile_id=profile_id, status="shortlisted")
         db.session.add(item); db.session.commit()
     return jsonify(item.to_dict()), 201
+
+
+@placement_bp.route(
+    "/drive-management/<int:drive_id>/missed-drive-waivers",
+    methods=["POST"],
+)
+@jwt_required
+@role_required("placement_officer")
+def waive_missed_drive_blocks(drive_id):
+    """Clear all remaining missed-drive blocks and retain an approval audit."""
+    drive = db.session.get(PlacementDrive, drive_id)
+    if drive is None:
+        return jsonify({"error": {"code": "NOT_FOUND", "message": "Drive not found", "fields": {}}}), 404
+    _finalize_missed_drives()
+
+    data = request.get_json(silent=True) or {}
+    profile_id = data.get("profile_id")
+    reason = data.get("reason")
+    if not isinstance(reason, str):
+        reason = ""
+    reason = reason.strip()
+    if not reason or len(reason) > 500:
+        return jsonify({"error": {
+            "code": "VALIDATION_ERROR",
+            "message": "A waiver reason of 1 to 500 characters is required.",
+            "fields": {"reason": "Required; maximum 500 characters"},
+        }}), 400
+
+    profile = db.session.get(StudentProfile, profile_id)
+    if profile is None:
+        return jsonify({"error": {"code": "NOT_FOUND", "message": "Student profile not found", "fields": {}}}), 404
+    if profile.missed_drive_blocks <= 0:
+        return jsonify({"error": {
+            "code": "CONFLICT",
+            "message": "This student has no missed-drive blocks to clear.",
+            "fields": {},
+        }}), 409
+
+    waived_blocks = profile.missed_drive_blocks
+    profile.missed_drive_blocks = 0
+    waiver = MissedDriveWaiver(
+        profile_id=profile.id,
+        drive_id=drive.id,
+        approved_by_user_id=g.current_user["user_id"],
+        reason=reason,
+        waived_blocks=waived_blocks,
+    )
+    db.session.add(waiver)
+    db.session.commit()
+    return jsonify({
+        "message": "All remaining missed-drive blocks were cleared.",
+        "missed_drive_blocks": profile.missed_drive_blocks,
+        "waiver": waiver.to_dict(),
+    }), 200
 
 
 @placement_bp.route(

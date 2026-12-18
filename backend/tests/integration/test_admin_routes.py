@@ -1410,3 +1410,34 @@ class TestSanitizer:
         assert resp.status_code == 201
         data = resp.get_json()
         assert "DROP TABLE" not in data["name"]
+
+
+def test_placement_records_include_student_graduation_year(client):
+    from datetime import date
+    from app.models import PlacementRecord
+
+    token = _create_placement_officer(client)
+    company_id = _create_company(client, token).get_json()["id"]
+    job_role_id = _create_job(client, token, company_id).get_json()["id"]
+    profile_id = _create_student_with_profile(
+        client,
+        "Graduation Filter Student",
+        "graduation-filter@example.com",
+        "studentpass123",
+        8.5,
+        json.dumps(["Python"]),
+        json.dumps({"vector": [1.0], "skill_index": {"python": 0}, "version": "1.0"}),
+    )
+    db.session.add(PlacementRecord(
+        profile_id=profile_id,
+        job_role_id=job_role_id,
+        company_id=company_id,
+        placement_date=date(2026, 6, 1),
+    ))
+    db.session.commit()
+
+    response = client.get("/api/placements", headers=_auth_header(token))
+
+    assert response.status_code == 200
+    assert response.get_json()[0]["graduation_year"] == 2025
+    assert response.get_json()[0]["department"] == "Computer Science"

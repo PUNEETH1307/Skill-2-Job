@@ -902,14 +902,16 @@ def list_student_users():
     users_data = []
     for user in users:
         profile = user.profile
+        if profile is None:
+            continue
         users_data.append({
-            "id": profile.id if profile else user.id,
+            "id": profile.id,
             "user_id": user.id,
             "name": user.name,
             "role": "student",
-            "branch": profile.branch if profile else None,
-            "cgpa": profile.cgpa if profile else None,
-            "graduation_year": profile.graduation_year if profile else None,
+            "branch": profile.branch,
+            "cgpa": profile.cgpa,
+            "graduation_year": profile.graduation_year,
         })
     return jsonify({
         "users": users_data,

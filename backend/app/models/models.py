@@ -398,7 +398,17 @@ class PlacementDrive(db.Model):
     eligibility_criteria = db.Column(db.Text, nullable=True)
     minimum_cgpa = db.Column(db.Float, nullable=False, default=0.0)
     allowed_graduation_years_json = db.Column(db.Text, nullable=True)
+    eligible_branches_json = db.Column(db.Text, nullable=True)
     no_backlogs_required = db.Column(db.Boolean, nullable=False, default=False)
+    employment_type = db.Column(db.String(30), nullable=False, default="full_time")
+    monthly_stipend = db.Column(db.Float, nullable=True)
+    salary_type = db.Column(db.String(20), nullable=True)
+    work_mode = db.Column(db.String(20), nullable=False, default="on_campus")
+    vacancies = db.Column(db.Integer, nullable=False, default=1)
+    selection_process_json = db.Column(db.Text, nullable=True)
+    company_jd_pdf_filename = db.Column(db.String(255), nullable=True)
+    company_website = db.Column(db.String(500), nullable=True)
+    additional_instructions = db.Column(db.Text, nullable=True)
     registration_deadline = db.Column(db.DateTime, nullable=True)
     drive_date = db.Column(db.Date, nullable=False)
     drive_time = db.Column(db.String(30), nullable=True)
@@ -419,6 +429,14 @@ class PlacementDrive(db.Model):
             years = json.loads(self.allowed_graduation_years_json) if self.allowed_graduation_years_json else []
         except (TypeError, ValueError):
             years = []
+        try:
+            branches = json.loads(self.eligible_branches_json) if self.eligible_branches_json else []
+        except (TypeError, ValueError):
+            branches = []
+        try:
+            selection_process = json.loads(self.selection_process_json) if self.selection_process_json else []
+        except (TypeError, ValueError):
+            selection_process = []
         return {
             "id": self.id,
             "company_id": self.company_id,
@@ -433,7 +451,17 @@ class PlacementDrive(db.Model):
             "eligibility_criteria": self.eligibility_criteria,
             "minimum_cgpa": self.minimum_cgpa,
             "allowed_graduation_years": years,
+            "eligible_branches": branches,
             "no_backlogs_required": self.no_backlogs_required,
+            "employment_type": self.employment_type,
+            "monthly_stipend": self.monthly_stipend,
+            "salary_type": self.salary_type,
+            "work_mode": self.work_mode,
+            "vacancies": self.vacancies,
+            "selection_process": selection_process,
+            "company_jd_pdf_url": f"/placements/drives/{self.id}/jd" if self.company_jd_pdf_filename else None,
+            "company_website": self.company_website,
+            "additional_instructions": self.additional_instructions,
             "registration_deadline": self.registration_deadline.isoformat() if self.registration_deadline else None,
             "drive_date": self.drive_date.isoformat() if self.drive_date else None,
             "drive_time": self.drive_time,
@@ -699,11 +727,12 @@ class PlacementRecord(db.Model):
             "job_role_id": self.job_role_id,
             "company_id": self.company_id,
             "placement_date": self.placement_date.isoformat() if self.placement_date else None,
-            "department": self.department,
+            "department": self.department or (self.profile.branch if self.profile else None),
             "package_lpa": self.package_lpa,
             "offer_letter_url": self.offer_letter_url,
             "notes": self.notes,
             "created_at": self.created_at.isoformat() if self.created_at else None,
+            "graduation_year": self.profile.graduation_year if self.profile else None,
             "student_name": student_name,
             "job_title": job_title,
             "company_name": company_name,

@@ -1,20 +1,57 @@
 """Integration tests for attendance cutoffs and missed-drive exceptions."""
 
 from datetime import date, datetime, time, timedelta, timezone
+import io
+import json
+import sqlite3
 
 import bcrypt
+from sqlalchemy import inspect
 
-from app import db
+from app import create_app, db
 from app.models import (
     Company,
     DriveRegistration,
     JobRole,
     MissedDriveWaiver,
+    Notification,
     PlacementDrive,
     StudentProfile,
     User,
 )
 from app.routes.placement_routes import _finalize_missed_drives
+from config import config_by_name
+
+
+def test_existing_placement_drive_schema_gets_drive_end_time_migration(tmp_path, monkeypatch):
+    database_path = tmp_path / "legacy.sqlite"
+    with sqlite3.connect(database_path) as connection:
+        connection.execute("CREATE TABLE placement_drive (id INTEGER PRIMARY KEY)")
+
+    class LegacyDatabaseConfig(config_by_name["testing"]):
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{database_path.as_posix()}"
+
+    monkeypatch.setitem(config_by_name, "legacy-test", LegacyDatabaseConfig)
+    migration_app = create_app("legacy-test")
+    with migration_app.app_context():
+        columns = {
+            column["name"]
+            for column in inspect(db.engine).get_columns("placement_drive")
+        }
+
+    assert {
+        "drive_end_time",
+        "eligible_branches_json",
+        "employment_type",
+        "monthly_stipend",
+        "salary_type",
+        "work_mode",
+        "vacancies",
+        "selection_process_json",
+        "company_jd_pdf_filename",
+        "company_website",
+        "additional_instructions",
+    }.issubset(columns)
 
 
 def _create_user(name, email, role):
@@ -207,3 +244,125 @@ def test_missed_drive_is_finalized_at_ist_end_time_once(client):
     )
     assert attendance_response.status_code == 409
     assert attendance_response.get_json()["error"]["code"] == "ATTENDANCE_CLOSED"
+
+
+def test_drive_creation_saves_details_and_notifies_only_eligible_students(client):
+    with client.application.app_context():
+        eligible_user, officer_user, eligible_profile, company, role = _create_policy_fixture()
+        eligible_profile.branch = "CSE"
+        other_user = _create_user("Other Student", "other-policy@example.com", "student")
+        other_profile = StudentProfile(
+            user_id=other_user.id,
+            cgpa=9.5,
+            graduation_year=2027,
+            backlogs_count=0,
+            branch="ECE",
+            missed_drive_blocks=0,
+        )
+        db.session.add(other_profile)
+        db.session.commit()
+        eligible_profile_id = eligible_profile.id
+        eligible_headers = _login(client, eligible_user.email)
+        other_headers = _login(client, other_user.email)
+        officer_headers = _login(client, officer_user.email)
+        company_id = company.id
+        role_id = role.id
+
+    response = client.post(
+        "/api/placements/drive-management",
+        json={
+            "company_id": company_id,
+            "job_role_id": role_id,
+            "drive_date": (date.today() + timedelta(days=7)).isoformat(),
+            "drive_end_time": "17:00",
+            "attendance_code": "drive-code",
+            "employment_type": "internship_full_time",
+            "monthly_stipend": 25000,
+            "salary_type": "fixed",
+            "package_lpa": 6.5,
+            "work_mode": "online",
+            "drive_link": "https://meet.example.com/drive",
+            "vacancies": 3,
+            "minimum_cgpa": 8.5,
+            "allowed_graduation_years": [2027],
+            "eligible_branches": ["CSE"],
+            "selection_process": ["Aptitude Test", "Technical Interview"],
+            "notify_students": True,
+            "send_to": "eligible",
+        },
+        headers=officer_headers,
+    )
+    assert response.status_code == 201
+    drive_data = response.get_json()
+    assert drive_data["title"] == "Policy Test Company - Software Engineer"
+    assert drive_data["employment_type"] == "internship_full_time"
+    assert drive_data["eligible_branches"] == ["CSE"]
+    assert drive_data["selection_process"] == ["Aptitude Test", "Technical Interview"]
+
+    eligible_drive = next(
+        drive for drive in client.get("/api/placements/drives", headers=eligible_headers).get_json()["drives"]
+        if drive["id"] == drive_data["id"]
+    )
+    ineligible_drive = next(
+        drive for drive in client.get("/api/placements/drives", headers=other_headers).get_json()["drives"]
+        if drive["id"] == drive_data["id"]
+    )
+    assert eligible_drive["drive_link"] == "https://meet.example.com/drive"
+    assert ineligible_drive["drive_link"] is None
+
+    with client.application.app_context():
+        notification = Notification.query.filter_by(drive_id=drive_data["id"]).one()
+        assert notification.recipient_count == 1
+        assert json.loads(notification.target_profile_ids_json) == [eligible_profile_id]
+
+    invalid_response = client.post(
+        "/api/placements/drive-management",
+        json={
+            "company_id": company_id,
+            "job_role_id": role_id,
+            "drive_date": (date.today() + timedelta(days=7)).isoformat(),
+            "drive_end_time": "17:00",
+            "attendance_code": "drive-code",
+            "minimum_cgpa": 10.1,
+        },
+        headers=officer_headers,
+    )
+    assert invalid_response.status_code == 400
+    assert invalid_response.get_json()["error"]["fields"]["minimum_cgpa"] == "Enter a value from 0 to 10"
+
+
+def test_company_jd_pdf_is_uploaded_and_downloadable_to_students(client, tmp_path, monkeypatch):
+    monkeypatch.setitem(client.application.config, "UPLOAD_FOLDER", str(tmp_path))
+    with client.application.app_context():
+        student_user, officer_user, _, company, role = _create_policy_fixture()
+        db.session.commit()
+        student_headers = _login(client, student_user.email)
+        officer_headers = _login(client, officer_user.email)
+        company_id = company.id
+        role_id = role.id
+
+    response = client.post(
+        "/api/placements/drive-management",
+        data={
+            "company_id": str(company_id),
+            "job_role_id": str(role_id),
+            "drive_date": (date.today() + timedelta(days=7)).isoformat(),
+            "drive_end_time": "17:00",
+            "attendance_code": "drive-code",
+            "notify_students": "false",
+            "company_jd_pdf": (io.BytesIO(b"%PDF-1.4\nTest JD"), "company-jd.pdf"),
+        },
+        headers=officer_headers,
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 201
+    drive_data = response.get_json()
+    assert drive_data["company_jd_pdf_url"] == f"/placements/drives/{drive_data['id']}/jd"
+
+    download_response = client.get(
+        f"/api{drive_data['company_jd_pdf_url']}",
+        headers=student_headers,
+    )
+    assert download_response.status_code == 200
+    assert download_response.mimetype == "application/pdf"
+    assert download_response.data.startswith(b"%PDF-")

@@ -71,19 +71,32 @@ def create_app(config_name='default'):
                     )
 
         table_alters = {
-            "student_profile": ("github_url", "VARCHAR(500)", "linkedin_url", "VARCHAR(500)"),
-            "placement_drive": ("drive_link", "VARCHAR(500)", None, None),
+            "student_profile": (
+                ("github_url", "VARCHAR(500)"),
+                ("linkedin_url", "VARCHAR(500)"),
+            ),
+            "placement_drive": (
+                ("drive_link", "VARCHAR(500)"),
+                ("drive_end_time", "TIME NULL"),
+                ("eligible_branches_json", "TEXT NULL"),
+                ("employment_type", "VARCHAR(30) NOT NULL DEFAULT 'full_time'"),
+                ("monthly_stipend", "FLOAT NULL"),
+                ("salary_type", "VARCHAR(20) NULL"),
+                ("work_mode", "VARCHAR(20) NOT NULL DEFAULT 'on_campus'"),
+                ("vacancies", "INTEGER NOT NULL DEFAULT 1"),
+                ("selection_process_json", "TEXT NULL"),
+                ("company_jd_pdf_filename", "VARCHAR(255) NULL"),
+                ("company_website", "VARCHAR(500) NULL"),
+                ("additional_instructions", "TEXT NULL"),
+            ),
         }
         table_names = inspect(db.engine).get_table_names()
-        for table_name, (first_col, first_type, second_col, second_type) in table_alters.items():
+        for table_name, columns_to_add in table_alters.items():
             if table_name not in table_names:
                 continue
             columns = {column["name"] for column in inspect(db.engine).get_columns(table_name)}
-            alters = [(first_col, first_type)]
-            if second_col:
-                alters.append((second_col, second_type))
             with db.engine.begin() as connection:
-                for column_name, column_type in alters:
+                for column_name, column_type in columns_to_add:
                     if column_name not in columns:
                         connection.execute(text(
                             f"ALTER TABLE {table_name} ADD COLUMN {column_name} {column_type}"

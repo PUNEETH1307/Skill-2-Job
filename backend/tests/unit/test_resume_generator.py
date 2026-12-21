@@ -4,11 +4,16 @@ Covers profile validation, PDF generation, download filename
 formatting, AI-enhanced PDF generation, and AIResumeService integration.
 """
 
+import base64
 import json
+import re
+from io import BytesIO
 from datetime import date
 from unittest.mock import patch, MagicMock
 
 import pytest
+from PIL import Image as PILImage
+from PyPDF2 import PdfReader
 
 from app import db
 from app.models import User, StudentProfile, Project, Certification
@@ -69,6 +74,12 @@ def _create_full_profile(db_session, user):
 
     db_session.commit()
     return profile
+
+
+def _profile_photo_base64():
+    image = BytesIO()
+    PILImage.new("RGB", (24, 32), color=(60, 100, 140)).save(image, format="JPEG")
+    return "data:image/jpeg;base64," + base64.b64encode(image.getvalue()).decode("ascii")
 
 
 def _create_incomplete_profile(db_session, user, **overrides):
@@ -247,6 +258,36 @@ class TestGenerateResume:
         assert pdf_bytes[:5] == b"%PDF-"
         assert len(pdf_bytes) > 100
 
+    def test_template_one_matches_reference_section_order_and_contacts(self, app, db_session):
+        user = _create_user(db_session, name="Sample Student")
+        profile = _create_full_profile(db_session, user)
+        profile.linkedin_url = "linkedin.com/in/sample"
+        profile.github_url = "github.com/sample"
+        db_session.commit()
+
+        pdf_bytes = ResumeGenerator().generate_resume(
+            user.id,
+            template_id="classic",
+            extra_sections={
+                "website": "sample.dev",
+                "objective": "Final-year computer science student interested in software development.",
+            },
+        )
+        text = re.sub(
+            r"\s+",
+            " ",
+            "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(pdf_bytes)).pages),
+        )
+
+        assert "linkedin.com/in/sample" in text
+        assert "github.com/sample" in text
+        assert "sample.dev" in text
+        assert "Career Objective" not in text
+        assert text.index("Profile") < text.index("Technical Skills")
+        assert text.index("Technical Skills") < text.index("Projects")
+        assert text.index("Projects") < text.index("Education")
+        assert text.index("Education") < text.index("Certifications")
+
     def test_generate_resume_with_incomplete_profile_raises(self, app, db_session):
         user = _create_user(db_session)
         _create_incomplete_profile(db_session, user)
@@ -297,16 +338,194 @@ class TestGenerateResume:
 
         assert isinstance(pdf_bytes, bytes)
         assert pdf_bytes[:5] == b"%PDF-"
+        text = "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(pdf_bytes)).pages)
+        assert "Profile" in text
+        assert "B.Tech student specializing in CS" in text
+        assert "strong foundation in Python" in text
+        assert "Career Objective" not in text
 
-    @pytest.mark.parametrize("template_id", ["executive", "photo_card"])
+    @pytest.mark.parametrize(
+        "template_id",
+        ["classic", "modern", "minimal", "sidebar", "executive", "photo_card"],
+    )
+    def test_templates_wrap_long_headers_and_include_extra_sections(
+        self, app, db_session, template_id
+    ):
+        user = _create_user(
+            db_session,
+            name="Alexandra Morgan With A Particularly Long Professional Name",
+            email="alexandra.morgan.with.a.long.contact.address@example.com",
+        )
+        _create_full_profile(db_session, user)
+
+        pdf_bytes = ResumeGenerator().generate_resume(
+            user.id,
+            template_id=template_id,
+            photo_base64=_profile_photo_base64() if template_id in {"sidebar", "executive", "photo_card"} else None,
+            extra_sections={
+                "work_experience": [{
+                    "title": "Software Engineer",
+                    "company": "Example Technology Company",
+                    "duration": "2022 - Present",
+                    "description": "Built and maintained customer-facing systems",
+                }],
+                "languages": ["English", "Kannada"],
+            },
+        )
+        reader = PdfReader(BytesIO(pdf_bytes))
+        text = re.sub(
+            r"\s+",
+            " ",
+            "\n".join(page.extract_text() or "" for page in reader.pages),
+        )
+
+        assert "Alexandra Morgan With A Particularly Long Professional Name".upper() in text.upper()
+        if template_id in {"modern", "minimal", "photo_card"}:
+            assert "Example Technology Company" in text
+        assert "English" in text
+        assert "B.Tech student specializing in Computer Science" in text
+        assert "strong foundation in Python, JavaScript, and SQL" in text
+        assert "projects including Sample Project" in text
+        assert len(reader.pages) >= 1
+
+    @pytest.mark.parametrize("template_id", ["sidebar", "executive", "photo_card"])
     def test_photo_templates_generate_pdf(self, app, db_session, template_id):
         user = _create_user(db_session)
         _create_full_profile(db_session, user)
 
-        pdf_bytes = ResumeGenerator().generate_resume(user.id, template_id=template_id)
+        pdf_bytes = ResumeGenerator().generate_resume(
+            user.id, template_id=template_id, photo_base64=_profile_photo_base64(),
+        )
 
         assert pdf_bytes[:5] == b"%PDF-"
         assert len(pdf_bytes) > 100
+
+    @pytest.mark.parametrize("template_id", ["sidebar", "executive", "photo_card"])
+    def test_photo_templates_require_a_profile_photo(self, app, db_session, template_id):
+        user = _create_user(db_session)
+        _create_full_profile(db_session, user)
+
+        with pytest.raises(ValueError, match="Upload a profile photo"):
+            ResumeGenerator().generate_resume(user.id, template_id=template_id)
+
+    @pytest.mark.parametrize(
+        ("template_id", "sections"),
+        [
+            ("modern", ["Contact Info", "About Me", "Experience", "Education", "Skills"]),
+            ("minimal", ["ABOUT ME", "EXPERIENCE", "PROJECTS", "SKILLS", "EDUCATION"]),
+            ("sidebar", ["CONTACT", "PROFILE", "SKILLS", "Education", "Projects"]),
+            ("executive", ["Career Objective", "Communication Skills", "Technical Skills", "Academic Details", "Technical Projects", "Interests / Hobbies"]),
+            ("photo_card", ["Education", "Professional Experience", "CONTACT", "ABOUT ME", "SKILLS"]),
+        ],
+    )
+    def test_templates_follow_sample_section_order(
+        self, app, db_session, template_id, sections
+    ):
+        user = _create_user(db_session)
+        _create_full_profile(db_session, user)
+
+        pdf_bytes = ResumeGenerator().generate_resume(
+            user.id,
+            template_id=template_id,
+            photo_base64=_profile_photo_base64() if template_id in {"sidebar", "executive", "photo_card"} else None,
+            extra_sections={
+                "objective": "A concise sample objective",
+                "communication_skills": ["Teamwork", "Written communication"],
+                "hobbies": ["Reading"],
+                "linkedin": "linkedin.com/in/generated",
+                "github": "github.com/generated",
+                "website": "portfolio.example",
+                "work_experience": [{
+                    "title": "Developer", "company": "Example Co", "duration": "2022",
+                    "description": "Built useful software",
+                }],
+                "languages": ["English"],
+            },
+        )
+        text = "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(pdf_bytes)).pages)
+        positions = [text.index(section) for section in sections]
+
+        assert positions == sorted(positions)
+        assert "linkedin.com/in/generated" in text
+        assert "github.com/generated" in text
+        assert "portfolio.example" in text
+
+    def test_minimal_template_places_designation_and_links_in_banner(self, app, db_session):
+        user = _create_user(db_session, name="Sample Student")
+        _create_full_profile(db_session, user)
+
+        pdf_bytes = ResumeGenerator().generate_resume(
+            user.id,
+            template_id="minimal",
+            extra_sections={
+                "designation": "Software Developer",
+                "objective": "Builds reliable software products.",
+                "address": "Mysore, India",
+                "linkedin": "linkedin.com/in/sample",
+                "github": "github.com/sample",
+                "website": "sample.dev",
+            },
+        )
+        text = re.sub(
+            r"\s+",
+            " ",
+            "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(pdf_bytes)).pages),
+        )
+
+        assert "SOFTWARE DEVELOPER" in text
+        assert "Mysore, India" in text
+        assert text.index("linkedin.com/in/sample") < text.index("ABOUT ME")
+        assert text.index("github.com/sample") < text.index("ABOUT ME")
+        assert text.index("sample.dev") < text.index("ABOUT ME")
+
+    def test_project_description_uses_saved_profile_text_not_ai_replacement(self, app, db_session):
+        user = _create_user(db_session)
+        profile = _create_full_profile(db_session, user)
+        profile.dream_job = "Software Developer"
+        profile.projects[0].description = (
+            "Built a service platform for local customers. Added verified provider profiles and reviews."
+        )
+        db_session.commit()
+        ai_content = MagicMock()
+        ai_content.career_objective = "AI objective"
+        ai_content.skill_categories = {}
+        ai_content.project_descriptions = [{
+            "title": "Sample Project",
+            "description": "AI-generated replacement text.",
+        }]
+
+        with patch(
+            "app.services.ai_resume_service.AIResumeService.generate_ai_content",
+            return_value=ai_content,
+        ):
+            pdf_bytes = ResumeGenerator().generate_resume(user.id)
+
+        text = " ".join(
+            page.extract_text() or ""
+            for page in PdfReader(BytesIO(pdf_bytes)).pages
+        )
+        assert "Built a service platform for local customers." in text
+        assert "Added verified provider profiles and reviews." in text
+        assert "AI-generated replacement text." not in text
+
+    def test_blank_extra_links_fall_back_to_profile_links(self, app, db_session):
+        user = _create_user(db_session)
+        profile = _create_full_profile(db_session, user)
+        profile.linkedin_url = "linkedin.com/in/profile"
+        profile.github_url = "github.com/profile"
+        db_session.commit()
+
+        pdf_bytes = ResumeGenerator().generate_resume(
+            user.id,
+            extra_sections={"linkedin": "", "github": ""},
+        )
+        text = "\n".join(
+            page.extract_text() or ""
+            for page in PdfReader(BytesIO(pdf_bytes)).pages
+        )
+
+        assert "linkedin.com/in/profile" in text
+        assert "github.com/profile" in text
 
 
 # -----------------------------------------------------------------------

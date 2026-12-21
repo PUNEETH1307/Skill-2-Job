@@ -15,6 +15,8 @@ from app.models.models import (  # noqa: F401
     DriveShortlist,
     MissedDriveWaiver,
     Shortlist,
+    StudentShortlist,
+    StudentShortlistMember,
     SkillTaxonomy,
     UncategorizedSkill,
     CourseRecommendation,

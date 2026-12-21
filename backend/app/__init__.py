@@ -116,6 +116,11 @@ def create_app(config_name='default'):
                         "ALTER TABLE notification ADD COLUMN target_profile_ids_json TEXT NULL"
                     ))
 
+        db.metadata.create_all(bind=db.engine, tables=[
+            models.StudentShortlist.__table__,
+            models.StudentShortlistMember.__table__,
+        ])
+
     # Register blueprints
     from app.routes.auth_routes import auth_bp
     app.register_blueprint(auth_bp)

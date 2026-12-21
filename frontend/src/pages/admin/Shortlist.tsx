@@ -7,19 +7,24 @@ import { BRANCH_OPTIONS, normalizeBranchCode } from '../../utils/branches';
 interface Candidate {
   profile_id: number;
   name: string;
-  cgpa: number;
+  cgpa: number | null;
   branch?: string | null;
   graduation_year?: number | null;
-  compatibility_score: number;
-  matched_skills: string[];
-  missing_skills: string[];
+  skills: string[];
 }
 
 interface NamedShortlist {
+  id: number;
   name: string;
-  job_role_id: number;
-  job_title: string | null;
-  students: Array<{ profile_id: number; name: string; cgpa: number | null; score: number | null; status: string }>;
+  students: Array<{
+    profile_id: number;
+    name: string;
+    branch?: string | null;
+    cgpa: number | null;
+    graduation_year?: number | null;
+    skills?: string[];
+    status: string;
+  }>;
 }
 
 interface StudentProfileView {
@@ -40,25 +45,17 @@ interface StudentProfileView {
   resume_uploads: Array<{ id: number; original_filename: string; resume_variant: string; source: string; download_url: string }>;
 }
 
-interface JobRole {
-  id: number;
-  title: string;
-  company_name: string | null;
-  cgpa_threshold?: number | null;
-  minimum_graduation_year?: number | null;
-}
-
 export default function Shortlist() {
   const { logout } = useAuth();
-  const [selectedJobId, setSelectedJobId] = useState<string>('');
-  const [jobRoles, setJobRoles] = useState<JobRole[]>([]);
-  const [jobsLoading, setJobsLoading] = useState(true);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [shortlistName, setShortlistName] = useState('');
+  const [nameDialogOpen, setNameDialogOpen] = useState(false);
   const [savedShortlists, setSavedShortlists] = useState<NamedShortlist[]>([]);
   const [selectedSavedShortlist, setSelectedSavedShortlist] = useState<NamedShortlist | null>(null);
   const [savedLoading, setSavedLoading] = useState(false);
+  const [memberSearch, setMemberSearch] = useState('');
+  const [memberSaving, setMemberSaving] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -71,12 +68,7 @@ export default function Shortlist() {
   const [candidateCgpaFilter, setCandidateCgpaFilter] = useState('all');
   const [candidatePage, setCandidatePage] = useState(1);
   const [resumePreview, setResumePreview] = useState<{ url: string; name: string } | null>(null);
-  const [customRoleOpen, setCustomRoleOpen] = useState(false);
-  const [customRole, setCustomRole] = useState({
-    company_name: '', title: '', required_skills: '', cgpa_threshold: '',
-    minimum_graduation_year: '', description: '',
-  });
-  const candidatesPerPage = 20;
+  const candidatesPerPage = 50;
 
   const filteredCandidates = useMemo(() => {
     const query = candidateFilter.trim().toLowerCase();
@@ -85,17 +77,16 @@ export default function Shortlist() {
       && (candidateYearFilter === 'all' || String(candidate.graduation_year) === candidateYearFilter)
       && (
         candidateCgpaFilter === 'all'
-        || (candidateCgpaFilter === '8plus' && candidate.cgpa >= 8)
-        || (candidateCgpaFilter === '7to8' && candidate.cgpa >= 7 && candidate.cgpa < 8)
-        || (candidateCgpaFilter === 'below7' && candidate.cgpa < 7)
+        || (candidateCgpaFilter === '8plus' && candidate.cgpa != null && candidate.cgpa >= 8)
+        || (candidateCgpaFilter === '7to8' && candidate.cgpa != null && candidate.cgpa >= 7 && candidate.cgpa < 8)
+        || (candidateCgpaFilter === 'below7' && candidate.cgpa != null && candidate.cgpa < 7)
       )
       && (!query || [
         candidate.name,
         candidate.cgpa?.toFixed(2) ?? '',
-        candidate.compatibility_score.toFixed(1),
         candidate.branch ?? '',
-        ...candidate.matched_skills,
-        ...candidate.missing_skills,
+        String(candidate.graduation_year ?? ''),
+        ...candidate.skills,
       ]
         .some((value) => value.toLowerCase().includes(query)))
     );
@@ -109,6 +100,14 @@ export default function Shortlist() {
     (candidatePage - 1) * candidatesPerPage,
     candidatePage * candidatesPerPage
   );
+  const memberCandidates = useMemo(() => {
+    const query = memberSearch.trim().toLowerCase();
+    const existingIds = new Set(selectedSavedShortlist?.students.map(student => student.profile_id) ?? []);
+    return candidates.filter(candidate =>
+      !existingIds.has(candidate.profile_id)
+      && (!query || `${candidate.name} ${candidate.branch ?? ''} ${candidate.skills.join(' ')}`.toLowerCase().includes(query))
+    ).slice(0, 20);
+  }, [candidates, memberSearch, selectedSavedShortlist]);
 
   useEffect(() => {
     setCandidatePage(1);
@@ -140,90 +139,48 @@ export default function Shortlist() {
     };
   }, [profile]);
 
-  useEffect(() => {
-    const loadJobRoles = async () => {
-      try {
-        const res = await api.get('/admin/jobs');
-        setJobRoles(res.data);
-      } catch {
-        setError('Failed to load job roles. Please refresh and try again.');
-      } finally {
-        setJobsLoading(false);
-      }
-    };
-    loadJobRoles();
-  }, []);
-
-  useEffect(() => {
-    fetchSavedShortlists();
-  }, [selectedJobId]);
-
-  const fetchShortlist = async () => {
-    if (!selectedJobId) {
-      setError('Please select a job role.');
-      return;
-    }
-    setError('');
-    setMessage('');
-    setLoading(true);
-    setCandidates([]);
-    setSelected(new Set());
-    setCandidateFilter('');
-    setCandidatePage(1);
-
-    try {
-      const res = await api.get(`/admin/jobs/${selectedJobId}/shortlist`);
-      const data = res.data;
-      if (data.message && (!data.candidates || data.candidates.length === 0)) {
-        setMessage(data.message);
-      } else {
-        setCandidates(data.candidates || []);
-      }
-    } catch (err: unknown) {
-      const msg =
-        (err as { response?: { data?: { error?: { message?: string } } } })
-          ?.response?.data?.error?.message || 'Failed to load shortlist.';
-      setError(msg);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const fetchSavedShortlists = async () => {
     setSavedLoading(true);
     try {
-      const res = await api.get('/admin/shortlists', {
-        params: selectedJobId ? { job_role_id: Number(selectedJobId) } : undefined,
-      });
-      setSavedShortlists(Array.isArray(res.data) ? res.data : []);
+      const response = await api.get('/admin/student-shortlists');
+      setSavedShortlists(Array.isArray(response.data) ? response.data : []);
     } catch {
-      setSavedShortlists([]);
+      setError('Failed to load saved shortlists. Please refresh and try again.');
     } finally {
       setSavedLoading(false);
     }
   };
 
-  const createCustomRole = async () => {
-    setError('');
-    try {
-      const response = await api.post('/admin/custom-job', {
-        ...customRole,
-        cgpa_threshold: customRole.cgpa_threshold ? Number(customRole.cgpa_threshold) : 0,
-        minimum_graduation_year: customRole.minimum_graduation_year
-          ? Number(customRole.minimum_graduation_year) : null,
-        required_skills: customRole.required_skills.split(',').map((skill) => skill.trim()).filter(Boolean),
-      });
-      const created = response.data as JobRole;
-      setJobRoles((previous) => [created, ...previous]);
-      setSelectedJobId(String(created.id));
-      setCustomRoleOpen(false);
-      setCustomRole({ company_name: '', title: '', required_skills: '', cgpa_threshold: '', minimum_graduation_year: '', description: '' });
-      setMessage('Custom company and job role saved. You can now run the shortlist.');
-    } catch (err: unknown) {
-      setError((err as { response?: { data?: { error?: { message?: string } } } })
-        ?.response?.data?.error?.message || 'Failed to save custom job role.');
-    }
-  };
+  useEffect(() => {
+    const loadCandidates = async () => {
+      setLoading(true);
+      try {
+        const response = await api.get('/admin/students');
+        const users = Array.isArray(response.data.users) ? response.data.users : [];
+        setCandidates(users.map((student: {
+          id: number;
+          name: string;
+          cgpa: number | null;
+          branch?: string | null;
+          graduation_year?: number | null;
+          skills?: string[];
+        }) => ({
+          profile_id: student.id,
+          name: student.name,
+          cgpa: student.cgpa,
+          branch: student.branch,
+          graduation_year: student.graduation_year,
+          skills: Array.isArray(student.skills) ? student.skills : [],
+        })));
+      } catch {
+        setError('Failed to load students. Please refresh and try again.');
+      } finally {
+        setLoading(false);
+      }
+    };
+    void loadCandidates();
+    void fetchSavedShortlists();
+  }, []);
 
   const toggleCandidate = (profileId: number) => {
     setSelected((prev) => {
@@ -254,31 +211,72 @@ export default function Shortlist() {
     }
   };
 
-  const markShortlisted = async () => {
+  const markShortlisted = () => {
     if (selected.size === 0) {
       setError('Select at least one candidate.');
+      return;
+    }
+    setError('');
+    setShortlistName('');
+    setNameDialogOpen(true);
+  };
+
+  const saveShortlist = async () => {
+    const name = shortlistName.trim();
+    if (!name) {
+      setError('Enter a name for this shortlist.');
       return;
     }
     setSaving(true);
     setError('');
     setMessage('');
     try {
-      const response = await api.post(`/admin/jobs/${selectedJobId}/shortlist`, {
+      const response = await api.post('/admin/student-shortlists', {
+        name,
         profile_ids: Array.from(selected),
-        shortlist_name: shortlistName.trim(),
       });
-      const savedName = response.data?.[0]?.shortlist_name || shortlistName.trim() || `Shortlist - ${selectedJobId}`;
-      setMessage(`${selected.size} candidate(s) saved in "${savedName}".`);
+      setMessage(`${response.data.students.length} student(s) saved in "${response.data.name}".`);
       setSelected(new Set());
       setShortlistName('');
-      fetchSavedShortlists();
+      setNameDialogOpen(false);
+      await fetchSavedShortlists();
     } catch (err: unknown) {
       const msg =
         (err as { response?: { data?: { error?: { message?: string } } } })
-          ?.response?.data?.error?.message || 'Failed to shortlist candidates.';
+          ?.response?.data?.error?.message || 'Failed to save this shortlist.';
       setError(msg);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const updateSavedShortlist = async (shortlist: NamedShortlist, profileIds: number[]) => {
+    setMemberSaving(true);
+    setError('');
+    try {
+      const response = await api.put(`/admin/student-shortlists/${shortlist.id}`, { profile_ids: profileIds });
+      setSavedShortlists(previous => previous.map(item => item.id === shortlist.id ? response.data : item));
+      setSelectedSavedShortlist(response.data);
+      setMessage(`"${shortlist.name}" updated.`);
+    } catch (err: unknown) {
+      setError((err as { response?: { data?: { error?: { message?: string } } } })
+        ?.response?.data?.error?.message || 'Failed to update this shortlist.');
+    } finally {
+      setMemberSaving(false);
+    }
+  };
+
+  const deleteSavedShortlist = async (shortlist: NamedShortlist) => {
+    if (!window.confirm(`Delete the shortlist "${shortlist.name}"?`)) return;
+    setError('');
+    try {
+      await api.delete(`/admin/student-shortlists/${shortlist.id}`);
+      setSavedShortlists(previous => previous.filter(item => item.id !== shortlist.id));
+      setSelectedSavedShortlist(null);
+      setMessage(`"${shortlist.name}" deleted.`);
+    } catch (err: unknown) {
+      setError((err as { response?: { data?: { error?: { message?: string } } } })
+        ?.response?.data?.error?.message || 'Failed to delete this shortlist.');
     }
   };
 
@@ -309,90 +307,27 @@ export default function Shortlist() {
         </div>
       </div>
 
-      {/* Job Selection */}
       <div className="form-card">
-        <h2 className="form-title">Select Job Role</h2>
-        <div className="flex gap-2 items-center" style={{ flexWrap: 'wrap' }}>
-          <label className="label-col" style={{ minWidth: '280px' }}>
-            Job Role
-            <select
-              value={selectedJobId}
-              onChange={(e) => setSelectedJobId(e.target.value)}
-              className="input"
-              disabled={jobsLoading}
-            >
-              <option value="">
-                {jobsLoading ? 'Loading job roles...' : 'Select a job role...'}
-              </option>
-              {jobRoles.map((job) => (
-                <option key={job.id} value={job.id}>
-                  {job.title}{job.company_name ? ` — ${job.company_name}` : ''}
-                  {job.minimum_graduation_year ? ` (Batch ${job.minimum_graduation_year}+)` : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button
-            onClick={fetchShortlist}
-            className="btn btn-primary"
-            disabled={loading}
-            style={{ alignSelf: 'flex-end' }}
-          >
-            {loading ? 'Loading...' : 'View Candidates'}
-          </button>
-        </div>
-        <button type="button" className="btn btn-secondary" style={{ marginTop: '1rem' }}
-          onClick={() => setCustomRoleOpen((open) => !open)}>
-          {customRoleOpen ? 'Cancel custom role' : '+ Add startup / custom role'}
-        </button>
-        {customRoleOpen && (
-          <div className="custom-role-form">
-            <h3>Custom placement role</h3>
-            <p className="muted-text">Save a startup role and use the same eligibility, skill matching, missing-skill, and course-gap workflow.</p>
-            <div className="custom-role-grid">
-              <label className="label">Company name<input className="input" value={customRole.company_name} onChange={(e) => setCustomRole({ ...customRole, company_name: e.target.value })} /></label>
-              <label className="label">Job title<input className="input" value={customRole.title} onChange={(e) => setCustomRole({ ...customRole, title: e.target.value })} /></label>
-              <label className="label">Required skills<input className="input" placeholder="Python, React, SQL" value={customRole.required_skills} onChange={(e) => setCustomRole({ ...customRole, required_skills: e.target.value })} /></label>
-              <label className="label">Minimum CGPA<input type="number" min="0" max="10" step="0.01" className="input" value={customRole.cgpa_threshold} onChange={(e) => setCustomRole({ ...customRole, cgpa_threshold: e.target.value })} /></label>
-              <label className="label">Minimum passing year<input type="number" className="input" value={customRole.minimum_graduation_year} onChange={(e) => setCustomRole({ ...customRole, minimum_graduation_year: e.target.value })} /></label>
-              <label className="label">Description<textarea className="input" value={customRole.description} onChange={(e) => setCustomRole({ ...customRole, description: e.target.value })} /></label>
-            </div>
-            <button type="button" className="btn btn-primary" onClick={createCustomRole}>Save custom role</button>
-          </div>
-        )}
+        <h2 className="form-title">Select students to build a reusable shortlist</h2>
+        <p className="muted-text">All active students with profiles are shown. Select students, then save them under a name for use in placement drives.</p>
       </div>
 
       {error && <p className="error-text">{error}</p>}
       {message && <p className="success-text">{message}</p>}
 
       {/* Candidate List */}
-      {candidates.length > 0 && (
+      {loading ? <p className="loading-text"><span className="spinner" /> Loading students...</p> : candidates.length > 0 ? (
         <>
-          <div className="form-card" style={{ marginTop: '1.5rem' }}>
-            <label className="label-col" style={{ maxWidth: '520px' }}>
-              Shortlist name
-              <input
-                className="input"
-                value={shortlistName}
-                onChange={(event) => setShortlistName(event.target.value)}
-                placeholder="Example: Java Backend - Batch 2026"
-                maxLength={150}
-              />
-            </label>
-            <p className="muted-text">Enter a name before selecting students. You can reopen this saved list below.</p>
-          </div>
           <div className="shortlist-bar">
             <p className="shortlist-count">
-              {filteredCandidates.length} of {candidates.length} eligible candidate(s)
+              {filteredCandidates.length} of {candidates.length} student(s) · {selected.size} selected
             </p>
             <button
               onClick={markShortlisted}
               className="btn btn-success"
               disabled={saving || selected.size === 0}
             >
-              {saving
-                ? 'Saving...'
-                : `Mark Shortlisted (${selected.size})`}
+              Save Shortlist ({selected.size})
             </button>
           </div>
           <div className="shortlist-filters">
@@ -441,9 +376,8 @@ export default function Shortlist() {
                   <th>Name</th>
                   <th>Branch</th>
                   <th>CGPA</th>
-                  <th>Score</th>
-                  <th>Matched Skills</th>
-                  <th>Missing Skills</th>
+                  <th>Skills</th>
+                  <th>Graduation Year</th>
                   <th>Profile</th>
                 </tr>
               </thead>
@@ -460,15 +394,8 @@ export default function Shortlist() {
                     <td>{c.name}</td>
                     <td>{normalizeBranchCode(c.branch) || '—'}</td>
                     <td>{c.cgpa?.toFixed(2) ?? '—'}</td>
-                    <td>
-                      {c.compatibility_score.toFixed(1)}%
-                    </td>
-                    <td>
-                      {c.matched_skills?.join(', ') || '—'}
-                    </td>
-                    <td>
-                      {c.missing_skills?.join(', ') || 'None'}
-                    </td>
+                    <td>{c.skills.join(', ') || '—'}</td>
+                    <td>{c.graduation_year ?? '—'}</td>
                     <td>
                       <button type="button" className="btn btn-sm btn-secondary"
                         onClick={() => viewProfile(c.profile_id)}>
@@ -502,6 +429,39 @@ export default function Shortlist() {
             </div>
           )}
         </>
+      ) : <p className="empty-text">No active student profiles found.</p>}
+
+      {nameDialogOpen && (
+        <div className="student-profile-modal" role="dialog" aria-modal="true" aria-labelledby="shortlist-name-title">
+          <div className="student-profile-paper">
+            <div className="student-profile-modal-header">
+              <div>
+                <span className="student-profile-kicker">SAVE STUDENT LIST</span>
+                <h2 id="shortlist-name-title">Name this shortlist</h2>
+              </div>
+              <button type="button" className="student-profile-close" aria-label="Close" onClick={() => { setNameDialogOpen(false); setError(''); }}>×</button>
+            </div>
+            {error && <p className="error-text">{error}</p>}
+            <label className="label-col">
+              Shortlist name
+              <input
+                autoFocus
+                className="input"
+                value={shortlistName}
+                onChange={(event) => setShortlistName(event.target.value)}
+                placeholder="Example: 2027 Software Candidates"
+                maxLength={150}
+              />
+            </label>
+            <p className="muted-text">{selected.size} student(s) will be added to this reusable shortlist.</p>
+            <div className="btn-row">
+              <button type="button" className="btn btn-success" onClick={() => void saveShortlist()} disabled={saving}>
+                {saving ? 'Saving...' : 'Save Shortlist'}
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => { setNameDialogOpen(false); setError(''); }} disabled={saving}>Cancel</button>
+            </div>
+          </div>
+        </div>
       )}
 
       <div className="form-card" style={{ marginTop: '1.5rem' }}>
@@ -512,26 +472,26 @@ export default function Shortlist() {
           </button>
         </div>
         {savedShortlists.length === 0 ? (
-          <p className="muted-text">No named shortlists saved for this job role.</p>
+          <p className="muted-text">No saved student shortlists yet.</p>
         ) : (
           <div className="table-wrapper">
             <table className="table">
-              <thead><tr><th>Shortlist Name</th><th>Job Role</th><th>Students</th><th>Student Names</th></tr></thead>
+              <thead><tr><th>Shortlist Name</th><th>Students</th><th>Student Names</th><th>Actions</th></tr></thead>
               <tbody>
                 {savedShortlists.map((list) => (
-                  <tr key={`${list.job_role_id}-${list.name}`}>
-                    <td>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-secondary"
-                        onClick={() => setSelectedSavedShortlist(list)}
-                      >
-                        {list.name}
-                      </button>
-                    </td>
-                    <td>{list.job_title || '—'}</td>
+                  <tr key={list.id}>
+                    <td>{list.name}</td>
                     <td>{list.students.length}</td>
                     <td>{list.students.map((student) => student.name).join(', ') || '—'}</td>
+                    <td className="flex gap-2">
+                      <button type="button" className="btn btn-sm btn-secondary"
+                        onClick={() => { setSelectedSavedShortlist(list); setMemberSearch(''); }}>
+                        View / Edit
+                      </button>
+                      <button type="button" className="btn btn-sm btn-danger" onClick={() => void deleteSavedShortlist(list)}>
+                        Delete
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -540,23 +500,54 @@ export default function Shortlist() {
         )}
         {selectedSavedShortlist && (
           <div className="dash-widget" style={{ marginTop: '1rem' }}>
-            <h3 className="dash-widget-title">{selectedSavedShortlist.name}</h3>
-            <p className="muted-text">Students in this shortlist</p>
+            <div className="flex gap-2 items-center" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <h3 className="dash-widget-title">{selectedSavedShortlist.name}</h3>
+              <button type="button" className="btn btn-sm btn-secondary" onClick={() => setSelectedSavedShortlist(null)}>Close</button>
+            </div>
+            <p className="muted-text">Students in this shortlist · {selectedSavedShortlist.students.length} student(s)</p>
+            <div className="shortlist-filters">
+              <label className="label">
+                Add a student
+                <input className="input" value={memberSearch} onChange={event => setMemberSearch(event.target.value)} placeholder="Search name, branch, or skill" />
+              </label>
+            </div>
+            {memberSearch.trim() && memberCandidates.length > 0 && (
+              <div className="shortlisted-student-list">
+                {memberCandidates.map(candidate => (
+                  <button type="button" className="btn btn-sm btn-secondary" key={candidate.profile_id}
+                    disabled={memberSaving}
+                    onClick={() => void updateSavedShortlist(selectedSavedShortlist, [
+                      ...selectedSavedShortlist.students.map(student => student.profile_id),
+                      candidate.profile_id,
+                    ])}>
+                    + {candidate.name}
+                  </button>
+                ))}
+              </div>
+            )}
+            {memberSearch.trim() && memberCandidates.length === 0 && <p className="muted-text">No matching students available to add.</p>}
             <div className="table-wrapper">
               <table className="table">
-                <thead><tr><th>Student Name</th><th>CGPA</th><th>Score</th><th>Status</th></tr></thead>
+                <thead><tr><th>Student Name</th><th>Branch</th><th>CGPA</th><th>Year</th><th>Skills</th><th>Action</th></tr></thead>
                 <tbody>
                   {selectedSavedShortlist.students.map((student) => (
                     <tr key={student.profile_id}>
                       <td>{student.name}</td>
+                      <td>{normalizeBranchCode(student.branch) || '—'}</td>
                       <td>{student.cgpa?.toFixed(2) ?? '—'}</td>
-                      <td>{student.score == null ? '—' : `${student.score.toFixed(1)}%`}</td>
-                      <td>{student.status}</td>
+                      <td>{student.graduation_year ?? '—'}</td>
+                      <td>{student.skills?.join(', ') || '—'}</td>
+                      <td><button type="button" className="btn btn-sm btn-danger" disabled={memberSaving}
+                        onClick={() => void updateSavedShortlist(selectedSavedShortlist,
+                          selectedSavedShortlist.students.filter(item => item.profile_id !== student.profile_id).map(item => item.profile_id))}>
+                        Remove
+                      </button></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {selectedSavedShortlist.students.length === 0 && <p className="muted-text">This shortlist is empty. Add a student above to use it for drive notifications.</p>}
           </div>
         )}
       </div>

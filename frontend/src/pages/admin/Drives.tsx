@@ -5,7 +5,13 @@ import { BRANCH_OPTIONS, normalizeBranchCode } from '../../utils/branches';
 
 interface Company { id: number; name: string; }
 interface Role { id: number; title: string; company_id: number; }
-interface Drive { id: number; title: string; company_name: string; job_title: string; drive_date: string; drive_end_time?: string | null; status: string; minimum_cgpa: number; drive_link?: string | null; }
+interface Drive {
+  id: number; title: string; company_name: string; job_title: string; drive_date: string;
+  drive_end_time?: string | null; status: string; minimum_cgpa: number; drive_link?: string | null;
+  employment_type: string; work_mode: string; vacancies: number; package_lpa?: number | null;
+  monthly_stipend?: number | null; eligible_branches: string[]; allowed_graduation_years: number[];
+  selection_process: string[]; company_jd_pdf_url?: string | null; company_website?: string | null;
+}
 interface StudentOption {
   id: number;
   name: string;
@@ -15,12 +21,22 @@ interface StudentOption {
 }
 interface NamedShortlist {
   name: string;
-  job_role_id: number;
-  job_title: string | null;
+  job_role_id?: number;
+  job_title?: string | null;
+  id?: number;
+  kind?: 'general' | 'legacy';
   students: StudentOption[];
 }
 
 const normalizeDepartment = normalizeBranchCode;
+const EMPLOYMENT_TYPE_OPTIONS = [
+  { value: 'full_time', label: 'Full-time' },
+  { value: 'internship', label: 'Internship' },
+  { value: 'internship_full_time', label: 'Internship + Full-time' },
+  { value: 'contract', label: 'Contract' },
+] as const;
+const SELECTION_ROUNDS = ['Aptitude Test', 'Technical Assessment', 'Technical Interview', 'HR Interview'];
+const FUTURE_GRADUATION_YEAR_RANGE = 10;
 interface StudentProfileView {
   student: { name: string; email: string; phone?: string | null } | null;
   institution?: string | null; degree?: string | null; branch?: string | null;
@@ -37,8 +53,19 @@ export default function Drives() {
   const [studentSearch, setStudentSearch] = useState(''); const [eligibilityFilter, setEligibilityFilter] = useState<'all' | 'eligible' | 'not_eligible'>('all'); const [studentPage, setStudentPage] = useState(1);
   const [profile, setProfile] = useState<StudentProfileView | null>(null); const [profileLoading, setProfileLoading] = useState(false);
   const [resumePreview, setResumePreview] = useState<{ url: string; name: string } | null>(null);
-  const [form, setForm] = useState({ company_id: '', job_role_id: '', title: '', description: '', job_description: '', package_lpa: '', location: '', eligibility_criteria: '', minimum_cgpa: '8', years: '2027', no_backlogs_required: true, registration_deadline: '', drive_date: '', drive_time: '', drive_end_time: '', attendance_code: '', drive_link: '' });
-  const [sendTo, setSendTo] = useState<'all_students' | 'named_shortlist' | 'individual'>('all_students');
+  const [form, setForm] = useState({
+    company_id: '', job_role_id: '', title: '', description: '', job_description: '',
+    package_lpa: '', monthly_stipend: '', salary_type: '', employment_type: 'full_time',
+    work_mode: 'on_campus', vacancies: '1', eligible_branches: [] as string[],
+    selection_process: [] as string[], company_website: '', additional_instructions: '',
+    location: '', eligibility_criteria: '', minimum_cgpa: '8', years: [] as string[],
+    no_backlogs_required: true, registration_deadline: '', drive_date: '', drive_time: '',
+    drive_end_time: '', attendance_code: '', drive_link: '',
+  });
+  const [companyJdPdf, setCompanyJdPdf] = useState<File | null>(null);
+  const [jdInputKey, setJdInputKey] = useState(0);
+  const [notifyStudents, setNotifyStudents] = useState(true);
+  const [sendTo, setSendTo] = useState<'eligible' | 'named_shortlist' | 'individual'>('eligible');
   const [namedShortlists, setNamedShortlists] = useState<NamedShortlist[]>([]);
   const [selectedShortlistName, setSelectedShortlistName] = useState('');
   const [allStudents, setAllStudents] = useState<StudentOption[]>([]);
@@ -49,6 +76,8 @@ export default function Drives() {
   const [cgpaFilter, setCgpaFilter] = useState('all');
   const [studentListPage, setStudentListPage] = useState(1);
   const [waiverReasons, setWaiverReasons] = useState<Record<number, string>>({});
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const studentsPerPage = 25;
   const filteredStudents = useMemo(() => {
     const students = shortlist?.eligible_candidates ?? [];
@@ -70,29 +99,39 @@ export default function Drives() {
       const matchesDepartment = departmentFilter === 'all' || normalizeDepartment(student.branch) === departmentFilter;
       const matchesYear = yearFilter === 'all' || String(student.graduation_year) === yearFilter;
       const cgpa = student.cgpa;
-      const matchesCgpa = cgpaFilter === 'all'
-        || (cgpa != null && cgpaFilter === '8plus' && cgpa >= 8)
-        || (cgpa != null && cgpaFilter === '7to8' && cgpa >= 7 && cgpa < 8)
-        || (cgpa != null && cgpaFilter === 'below7' && cgpa < 7);
+      const minimumCgpa = cgpaFilter === 'all' ? null : Number(cgpaFilter);
+      const matchesCgpa = minimumCgpa === null || (cgpa != null && cgpa >= minimumCgpa);
       return matchesSearch && matchesDepartment && matchesYear && matchesCgpa;
     });
   }, [allStudents, studentListSearch, departmentFilter, yearFilter, cgpaFilter]);
   const publishStudentPageCount = Math.max(1, Math.ceil(filteredPublishStudents.length / studentsPerPage));
   const visiblePublishStudents = filteredPublishStudents.slice((studentListPage - 1) * studentsPerPage, studentListPage * studentsPerPage);
   const graduationYears = useMemo(() => Array.from(new Set(allStudents.map(student => student.graduation_year).filter((year): year is number => year != null))).sort((a, b) => b - a), [allStudents]);
+  const eligibleYearOptions = useMemo(() => {
+    const currentYear = new Date().getFullYear();
+    return Array.from(new Set([
+      ...graduationYears,
+      ...Array.from({ length: FUTURE_GRADUATION_YEAR_RANGE + 1 }, (_, index) => currentYear + index),
+    ])).sort((a, b) => a - b);
+  }, [graduationYears]);
+  const allFilteredStudentsSelected = filteredPublishStudents.length > 0
+    && filteredPublishStudents.every(student => publishIndividualIds.has(student.id));
   const load = async () => { try { const [c, r, d] = await Promise.all([api.get('/admin/companies'), api.get('/admin/jobs'), api.get('/placements/drive-management')]); setCompanies(c.data); setRoles(r.data); setDrives(d.data); } catch (err: any) { setError(err.response?.data?.error?.message ?? 'Unable to load drives.'); } };
   useEffect(() => { void load(); }, []);
   useEffect(() => {
     let cancelled = false;
     const loadStudentOptions = async () => {
       try {
-        const [studentsResponse, shortlistsResponse] = await Promise.all([
+        const [studentsResponse, studentShortlistsResponse] = await Promise.all([
           api.get('/admin/students'),
-          api.get('/admin/shortlists'),
+          api.get('/admin/student-shortlists'),
         ]);
         if (cancelled) return;
         setAllStudents(Array.isArray(studentsResponse.data.users) ? studentsResponse.data.users : []);
-        setNamedShortlists(Array.isArray(shortlistsResponse.data) ? shortlistsResponse.data : []);
+        const generalShortlists = Array.isArray(studentShortlistsResponse.data)
+          ? studentShortlistsResponse.data.map((list: NamedShortlist) => ({ ...list, kind: 'general' as const }))
+          : [];
+        setNamedShortlists(generalShortlists);
       } catch (err: any) {
         if (!cancelled) setError(err.response?.data?.error?.message ?? 'Unable to load students.');
       }
@@ -100,29 +139,84 @@ export default function Drives() {
     void loadStudentOptions();
     return () => { cancelled = true; };
   }, []);
-  const submit = async (event: React.FormEvent) => {
+  const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    if (form.drive_link && sendTo === 'named_shortlist' && !selectedShortlistName) { setError('Select a saved shortlist.'); return; }
-    if (form.drive_link && sendTo === 'individual' && publishIndividualIds.size === 0) { setError('Select at least one individual student.'); return; }
+    setError('');
+    const missing: string[] = [];
+    if (!form.company_id) missing.push('Company');
+    if (!form.job_role_id) missing.push('Job role');
+    if (!form.drive_date) missing.push('Drive date');
+    if (!form.drive_end_time) missing.push('Drive end time');
+    if (!form.attendance_code.trim()) missing.push('Attendance code');
+    if (!form.minimum_cgpa.trim()) missing.push('Minimum CGPA');
+    if (!form.vacancies.trim()) missing.push('Number of vacancies');
+    if (['online', 'hybrid'].includes(form.work_mode) && !form.drive_link.trim()) missing.push('Drive / meeting link');
+    if (notifyStudents && sendTo === 'named_shortlist' && !selectedShortlistName) missing.push('Saved shortlist');
+    if (notifyStudents && sendTo === 'individual' && publishIndividualIds.size === 0) missing.push('At least one notification recipient');
+    if (missing.length) {
+      const message = `Complete the required details before publishing: ${missing.join(', ')}.`;
+      setError(message);
+      window.alert(message);
+      return;
+    }
+    if (companyJdPdf && ((!companyJdPdf.name.toLowerCase().endsWith('.pdf')) || companyJdPdf.size > 10 * 1024 * 1024)) {
+      const message = 'Upload a PDF smaller than 10 MB.';
+      setError(message);
+      window.alert(message);
+      return;
+    }
+    setPreviewOpen(true);
+  };
+
+  const publishDrive = async () => {
+    setError('');
+    const isGeneralShortlist = selectedShortlistName.startsWith('general:');
+    setPublishing(true);
     try {
-      await api.post('/placements/drive-management', {
+      const driveData = {
         ...form,
         company_id: Number(form.company_id),
         job_role_id: Number(form.job_role_id),
         package_lpa: form.package_lpa ? Number(form.package_lpa) : null,
+        monthly_stipend: form.monthly_stipend ? Number(form.monthly_stipend) : null,
         minimum_cgpa: Number(form.minimum_cgpa),
-        allowed_graduation_years: form.years.split(',').map(Number).filter(Boolean),
-        send_to: form.drive_link ? sendTo : null,
-        shortlist_name: sendTo === 'named_shortlist' ? selectedShortlistName : null,
+        allowed_graduation_years: form.years.map(Number),
+        notify_students: notifyStudents,
+        send_to: sendTo,
+        shortlist_name: sendTo === 'named_shortlist' && !isGeneralShortlist
+          ? selectedShortlistName.replace(/^legacy:/, '') : '',
+        shortlist_id: sendTo === 'named_shortlist' && isGeneralShortlist
+          ? selectedShortlistName.slice('general:'.length) : '',
         target_profile_ids: sendTo === 'individual' ? Array.from(publishIndividualIds) : [],
+      };
+      const payload = new FormData();
+      Object.entries(driveData).forEach(([key, value]) => {
+        payload.append(key, Array.isArray(value) ? JSON.stringify(value) : String(value ?? ''));
       });
-      setForm({ ...form, title: '', description: '', job_description: '', package_lpa: '', location: '', eligibility_criteria: '', registration_deadline: '', drive_date: '', drive_time: '', drive_end_time: '', attendance_code: '', drive_link: '' });
-      setSendTo('all_students');
+      if (companyJdPdf) payload.append('company_jd_pdf', companyJdPdf);
+      await api.post('/placements/drive-management', payload, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      setForm({
+        ...form, title: '', description: '', job_description: '', package_lpa: '',
+        monthly_stipend: '', salary_type: '', employment_type: 'full_time', work_mode: 'on_campus',
+        vacancies: '1', eligible_branches: [], selection_process: [], company_website: '',
+        additional_instructions: '', location: '', eligibility_criteria: '', minimum_cgpa: '8',
+        years: [], registration_deadline: '', drive_date: '', drive_time: '', drive_end_time: '',
+        attendance_code: '', drive_link: '',
+      });
+      setCompanyJdPdf(null);
+      setJdInputKey(key => key + 1);
+      setNotifyStudents(true);
+      setSendTo('eligible');
       setSelectedShortlistName('');
       setPublishIndividualIds(new Set());
+      setPreviewOpen(false);
       await load();
     } catch (err: any) {
       setError(err.response?.data?.error?.message ?? 'Unable to create drive.');
+    } finally {
+      setPublishing(false);
     }
   };
   const showShortlist = async (id: number) => { setSelected(id); setStudentPage(1); setStudentSearch(''); setEligibilityFilter('all'); const response = await api.get(`/placements/drive-management/${id}/shortlist`); setShortlist(response.data); };
@@ -142,6 +236,23 @@ export default function Drives() {
     }
   };
   const viewProfile = async (profileId: number) => { setProfileLoading(true); setError(''); try { const response = await api.get(`/admin/students/${profileId}/profile`); setProfile(response.data); } catch (err: any) { setError(err.response?.data?.error?.message ?? 'Unable to load student profile.'); } finally { setProfileLoading(false); } };
+  const selectedShortlistForPreview = namedShortlists.find(list =>
+    (list.kind === 'general' ? `general:${list.id}` : `legacy:${list.name}`) === selectedShortlistName
+  );
+  const selectedCompanyForPreview = companies.find(company => company.id === Number(form.company_id));
+  const selectedRoleForPreview = roles.find(role => role.id === Number(form.job_role_id));
+  const driveTitleForPreview = form.title.trim()
+    || `${selectedCompanyForPreview?.name ?? 'Company'} - ${selectedRoleForPreview?.title ?? 'Job role'}`;
+  const notificationSummary = !notifyStudents
+    ? 'Off'
+    : sendTo === 'eligible'
+      ? 'All eligible students'
+      : sendTo === 'individual'
+        ? `${publishIndividualIds.size} selected student(s)`
+        : `${selectedShortlistForPreview?.name ?? 'Saved shortlist'} · ${selectedShortlistForPreview?.students.length ?? 0} student(s)`;
+  const eligibilitySummary = `CGPA ${form.minimum_cgpa}+ · ${
+    form.years.length ? `Graduation years ${form.years.join(', ')}` : 'All graduation years'
+  } · ${form.eligible_branches.length ? form.eligible_branches.join(', ') : 'All branches'}`;
   const previewResume = async (downloadUrl: string, filename: string) => {
     try {
       const response = await api.get(downloadUrl, { responseType: 'blob' });
@@ -154,58 +265,213 @@ export default function Drives() {
       setError('Unable to preview the resume. Please try again.');
     }
   };
+  const downloadDriveJd = async (downloadUrl: string, driveTitle: string) => {
+    try {
+      const response = await api.get(downloadUrl, { responseType: 'blob' });
+      const objectUrl = window.URL.createObjectURL(response.data);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `${driveTitle}-JD.pdf`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => window.URL.revokeObjectURL(objectUrl), 1000);
+    } catch (err: any) {
+      setError(err.response?.data?.error?.message ?? 'Unable to download the company JD.');
+    }
+  };
   const remove = async (id: number) => { await api.delete(`/placements/drive-management/${id}`); await load(); if (selected === id) setSelected(null); };
   return <div className="page-container-wide"><div className="page-header"><h1 className="page-title">Placement Drives</h1><Link to="/admin/dashboard" className="back-link">Back to Dashboard</Link></div>{error && <div className="alert alert-error">{error}</div>}
-    <div className="form-card"><h2 className="form-title">Create Placement Drive</h2><form onSubmit={submit}><div className="form-grid">
-      <label className="label-col">Company<select className="input" value={form.company_id} onChange={e => setForm({ ...form, company_id: e.target.value, job_role_id: '' })} required><option value="">Select company</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-      <label className="label-col">Job Role<select className="input" value={form.job_role_id} onChange={e => setForm({ ...form, job_role_id: e.target.value })} required><option value="">Select role</option>{roles.filter(r => !form.company_id || r.company_id === Number(form.company_id)).map(r => <option key={r.id} value={r.id}>{r.title}</option>)}</select></label>
-      <label className="label-col">Drive title<input className="input" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="Aven Hospitality - Registered Students List" required /></label>
-      <label className="label-col">Drive date<input type="date" className="input" value={form.drive_date} onChange={e => setForm({ ...form, drive_date: e.target.value })} required /></label><label className="label-col">Registration deadline<input type="datetime-local" className="input" value={form.registration_deadline} onChange={e => setForm({ ...form, registration_deadline: e.target.value })} /></label>
-      <label className="label-col">Drive start time (IST)<input className="input" value={form.drive_time} onChange={e => setForm({ ...form, drive_time: e.target.value })} /></label><label className="label-col">Drive end time (IST)<input type="time" className="input" value={form.drive_end_time} onChange={e => setForm({ ...form, drive_end_time: e.target.value })} required /></label><label className="label-col">Location<input className="input" value={form.location} onChange={e => setForm({ ...form, location: e.target.value })} /></label>
-      <label className="label-col">Minimum CGPA<input type="number" step="0.1" className="input" value={form.minimum_cgpa} onChange={e => setForm({ ...form, minimum_cgpa: e.target.value })} /></label><label className="label-col">Passed-out years<input className="input" value={form.years} onChange={e => setForm({ ...form, years: e.target.value })} placeholder="2027, 2028" /></label>
-      <label className="label-col">Package (LPA)<input type="number" step="0.1" className="input" value={form.package_lpa} onChange={e => setForm({ ...form, package_lpa: e.target.value })} /></label><label className="label-col">Attendance code<input className="input" value={form.attendance_code} onChange={e => setForm({ ...form, attendance_code: e.target.value })} required /></label><label className="label-col">Drive / Meeting Link<input type="url" className="input" value={form.drive_link} onChange={e => setForm({ ...form, drive_link: e.target.value })} placeholder="https://meet.google.com/..." /></label>
-    </div>
-    <section className="drive-link-audience">
-        <h3>Send Drive Link To</h3>
-        <label className="label-col">
-          Send to
-          <select className="input" value={sendTo} onChange={e => { setSendTo(e.target.value as 'all_students' | 'named_shortlist' | 'individual'); setPublishIndividualIds(new Set()); }}>
-            <option value="all_students">All students</option>
-            <option value="named_shortlist">Select from saved shortlist</option>
-            <option value="individual">Select individual students</option>
-          </select>
-        </label>
-        {sendTo === 'named_shortlist' && (
-          <label className="label-col">
-            Saved shortlist
-            <select className="input" value={selectedShortlistName} onChange={e => setSelectedShortlistName(e.target.value)}>
-              <option value="">Select a shortlist</option>
-              {namedShortlists.map(list => <option key={`${list.name}-${list.job_role_id}`} value={list.name}>{list.name} — {list.job_title || 'Job role'} ({list.students.length})</option>)}
+    <div className="form-card">
+      <h2 className="form-title">Create Placement Drive</h2>
+      <form onSubmit={submit} noValidate>
+        <div className="form-grid">
+          <label className="label-col">Company
+            <select className="input" value={form.company_id} onChange={e => setForm({ ...form, company_id: e.target.value, job_role_id: '' })} required>
+              <option value="">Select company</option>{companies.map(company => <option key={company.id} value={company.id}>{company.name}</option>)}
             </select>
           </label>
-        )}
-        {sendTo === 'individual' && (
-          <div className="individual-student-picker">
-            <div className="toolbar">
-              <input className="input" value={studentListSearch} onChange={e => { setStudentListSearch(e.target.value); setStudentListPage(1); }} placeholder="Search student name" />
-              <select className="input" value={departmentFilter} onChange={e => { setDepartmentFilter(e.target.value); setStudentListPage(1); }}><option value="all">All branches</option>{BRANCH_OPTIONS.map(branch => <option key={branch.code} value={branch.code}>{branch.code}</option>)}</select>
-              <select className="input" value={yearFilter} onChange={e => { setYearFilter(e.target.value); setStudentListPage(1); }}><option value="all">All graduation years</option>{graduationYears.map(year => <option key={year} value={year}>{year}</option>)}</select>
-              <select className="input" value={cgpaFilter} onChange={e => { setCgpaFilter(e.target.value); setStudentListPage(1); }}><option value="all">All CGPA ranges</option><option value="8plus">8.0 and above</option><option value="7to8">7.0 to below 8.0</option><option value="below7">Below 7.0</option></select>
+          <label className="label-col">Job Role
+            <select className="input" value={form.job_role_id} onChange={e => setForm({ ...form, job_role_id: e.target.value })} required>
+              <option value="">Select role</option>{roles.filter(role => !form.company_id || role.company_id === Number(form.company_id)).map(role => <option key={role.id} value={role.id}>{role.title}</option>)}
+            </select>
+          </label>
+          <label className="label-col">Drive title (optional)
+            <input className="input" value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} placeholder="Defaults to company and job role" />
+          </label>
+          <label className="label-col">Employment type
+            <select className="input" value={form.employment_type} onChange={e => {
+              const employmentType = e.target.value;
+              const showsCtc = ['full_time', 'internship_full_time', 'contract'].includes(employmentType);
+              const showsStipend = ['internship', 'internship_full_time'].includes(employmentType);
+              setForm({
+                ...form,
+                employment_type: employmentType,
+                package_lpa: showsCtc ? form.package_lpa : '',
+                salary_type: showsCtc ? form.salary_type : '',
+                monthly_stipend: showsStipend ? form.monthly_stipend : '',
+              });
+            }}>
+              {EMPLOYMENT_TYPE_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          <label className="label-col">Drive date<input type="date" className="input" value={form.drive_date} onChange={e => setForm({ ...form, drive_date: e.target.value })} required /></label>
+          <label className="label-col">Registration deadline<input type="datetime-local" className="input" value={form.registration_deadline} onChange={e => setForm({ ...form, registration_deadline: e.target.value })} /></label>
+          <label className="label-col">Drive start time (IST)<input type="time" className="input" value={form.drive_time} onChange={e => setForm({ ...form, drive_time: e.target.value })} /></label>
+          <label className="label-col">Drive end time (IST)<input type="time" className="input" value={form.drive_end_time} onChange={e => setForm({ ...form, drive_end_time: e.target.value })} required /></label>
+          <label className="label-col">Location<input className="input" value={form.location} onChange={e => setForm({ ...form, location: e.target.value })} placeholder="Campus or city" /></label>
+          <label className="label-col">Drive mode
+            <select className="input" value={form.work_mode} onChange={e => setForm({ ...form, work_mode: e.target.value, drive_link: e.target.value === 'on_campus' ? '' : form.drive_link })}>
+              <option value="on_campus">On-campus</option><option value="online">Online</option><option value="hybrid">Hybrid</option>
+            </select>
+          </label>
+          {['online', 'hybrid'].includes(form.work_mode) && <label className="label-col">Drive / Meeting Link
+            <input type="url" className="input" value={form.drive_link} onChange={e => setForm({ ...form, drive_link: e.target.value })} placeholder="https://meet.google.com/..." required />
+          </label>}
+          <label className="label-col">Minimum CGPA
+            <input type="number" min="0" max="10" step="0.1" className="input" value={form.minimum_cgpa} onChange={e => setForm({ ...form, minimum_cgpa: e.target.value })} required />
+          </label>
+          <fieldset className="drive-eligibility-section">
+            <legend>Eligible Graduation Years</legend>
+            <label className="drive-eligibility-all"><input type="checkbox" checked={!form.years.length} onChange={() => setForm({ ...form, years: [] })} /> All graduation years</label>
+            <div className="drive-eligibility-grid drive-eligibility-grid-years">
+              {eligibleYearOptions.map(year => <label className="drive-eligibility-option" key={year}>
+                <input type="checkbox" checked={form.years.includes(String(year))} onChange={event => setForm({
+                  ...form,
+                  years: event.target.checked ? [...form.years, String(year)] : form.years.filter(value => value !== String(year)),
+                })} />
+                <span>{year}</span>
+              </label>)}
             </div>
-            <p className="muted-text">Selected: {publishIndividualIds.size} · Showing {visiblePublishStudents.length} of {filteredPublishStudents.length}</p>
-            <div className="individual-student-grid">
-              {visiblePublishStudents.map(student => (
-                <label className="individual-student-option" key={student.id}>
-                  <input type="checkbox" checked={publishIndividualIds.has(student.id)} onChange={e => setPublishIndividualIds(previous => { const next = new Set(previous); if (e.target.checked) next.add(student.id); else next.delete(student.id); return next; })} />
+          </fieldset>
+          <fieldset className="drive-eligibility-section">
+            <legend>Eligible Branches</legend>
+            <label className="drive-eligibility-all"><input type="checkbox" checked={!form.eligible_branches.length} onChange={() => setForm({ ...form, eligible_branches: [] })} /> All branches</label>
+            <div className="drive-eligibility-grid drive-eligibility-grid-branches">
+              {BRANCH_OPTIONS.map(branch => <label className="drive-eligibility-option" key={branch.code}>
+                <input type="checkbox" checked={form.eligible_branches.includes(branch.code)} onChange={event => setForm({
+                  ...form,
+                  eligible_branches: event.target.checked
+                    ? [...form.eligible_branches, branch.code]
+                    : form.eligible_branches.filter(value => value !== branch.code),
+                })} />
+                <span>{branch.code} · {branch.label}</span>
+              </label>)}
+            </div>
+          </fieldset>
+          <label className="label-col">Number of Vacancies<input type="number" min="1" step="1" className="input" value={form.vacancies} onChange={e => setForm({ ...form, vacancies: e.target.value })} required /></label>
+          {['full_time', 'internship_full_time', 'contract'].includes(form.employment_type) && <>
+            <label className="label-col">CTC (LPA)<input type="number" min="0" step="0.1" className="input" value={form.package_lpa} onChange={e => setForm({ ...form, package_lpa: e.target.value })} /></label>
+            <label className="label-col">Salary type
+              <select className="input" value={form.salary_type} onChange={e => setForm({ ...form, salary_type: e.target.value })}>
+                <option value="">Not specified</option><option value="fixed">Fixed</option><option value="variable">Variable</option>
+              </select>
+            </label>
+          </>}
+          {['internship', 'internship_full_time'].includes(form.employment_type) && <label className="label-col">Monthly stipend (₹)<input type="number" min="0" step="100" className="input" value={form.monthly_stipend} onChange={e => setForm({ ...form, monthly_stipend: e.target.value })} /></label>}
+          <label className="label-col">Attendance code<input className="input" value={form.attendance_code} onChange={e => setForm({ ...form, attendance_code: e.target.value })} required /></label>
+          <label className="label-col">Company website<input type="url" className="input" value={form.company_website} onChange={e => setForm({ ...form, company_website: e.target.value })} placeholder="https://company.example" /></label>
+          <label className="label-col">Company JD PDF
+            <input key={jdInputKey} type="file" accept="application/pdf,.pdf" className="input" onChange={e => setCompanyJdPdf(e.target.files?.[0] ?? null)} />
+            <small>PDF only, up to 10 MB.</small>
+          </label>
+        </div>
+        <fieldset className="drive-link-audience">
+          <legend>Selection Process</legend>
+          <div className="individual-student-grid">
+            {SELECTION_ROUNDS.map(round => <label className="individual-student-option" key={round}>
+              <input type="checkbox" checked={form.selection_process.includes(round)} onChange={event => setForm({
+                ...form,
+                selection_process: event.target.checked
+                  ? [...form.selection_process, round]
+                  : form.selection_process.filter(value => value !== round),
+              })} />
+              <span>{round}</span>
+            </label>)}
+          </div>
+        </fieldset>
+        <label className="label-col mt-1">Eligibility criteria<textarea className="input" value={form.eligibility_criteria} onChange={e => setForm({ ...form, eligibility_criteria: e.target.value })} placeholder="Additional eligibility details" /></label>
+        <label className="label-col mt-1">Description / notice<textarea className="input" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></label>
+        <label className="label-col mt-1">Job description<textarea className="input" value={form.job_description} onChange={e => setForm({ ...form, job_description: e.target.value })} /></label>
+        <label className="label-col mt-1">Additional instructions<textarea className="input" value={form.additional_instructions} onChange={e => setForm({ ...form, additional_instructions: e.target.value })} /></label>
+        <label><input type="checkbox" checked={form.no_backlogs_required} onChange={e => setForm({ ...form, no_backlogs_required: e.target.checked })} /> No backlogs required</label>
+        <section className="drive-link-audience">
+          <h3>Student Notifications</h3>
+          <label><input type="checkbox" checked={notifyStudents} onChange={e => setNotifyStudents(e.target.checked)} /> Notify students when publishing this drive</label>
+          {notifyStudents && <>
+            <label className="label-col">Notify
+              <select className="input" value={sendTo} onChange={e => { setSendTo(e.target.value as 'eligible' | 'named_shortlist' | 'individual'); setPublishIndividualIds(new Set()); }}>
+                <option value="eligible">All eligible students</option>
+                <option value="named_shortlist">Selected students from saved shortlist</option>
+                <option value="individual">Selected individual students</option>
+              </select>
+            </label>
+            {sendTo === 'named_shortlist' && <label className="label-col">Saved shortlist
+              <select className="input" value={selectedShortlistName} onChange={e => setSelectedShortlistName(e.target.value)}>
+                <option value="">Select a shortlist</option>
+                {namedShortlists.map(list => (
+                  <option
+                    key={list.kind === 'general' ? `general-${list.id}` : `legacy-${list.name}-${list.job_role_id}`}
+                    value={list.kind === 'general' ? `general:${list.id}` : `legacy:${list.name}`}
+                    disabled={list.students.length === 0}
+                  >
+                    {list.name}{list.kind === 'general' ? '' : ` — ${list.job_title || 'Job role'}`} ({list.students.length})
+                  </option>
+                ))}
+              </select>
+            </label>}
+            {sendTo === 'individual' && <div className="individual-student-picker">
+              <div className="toolbar">
+                <input className="input" value={studentListSearch} onChange={e => { setStudentListSearch(e.target.value); setStudentListPage(1); }} placeholder="Search student name" />
+                <select className="input" value={departmentFilter} onChange={e => { setDepartmentFilter(e.target.value); setStudentListPage(1); }}><option value="all">All branches</option>{BRANCH_OPTIONS.map(branch => <option key={branch.code} value={branch.code}>{branch.code}</option>)}</select>
+                <select className="input" value={yearFilter} onChange={e => { setYearFilter(e.target.value); setStudentListPage(1); }}><option value="all">All graduation years</option>{graduationYears.map(year => <option key={year} value={year}>{year}</option>)}</select>
+                <select className="input" value={cgpaFilter} onChange={e => { setCgpaFilter(e.target.value); setStudentListPage(1); }}>
+                  <option value="all">All CGPA</option><option value="6">6.0 and above</option><option value="7">7.0 and above</option><option value="7.5">7.5 and above</option><option value="8">8.0 and above</option><option value="8.5">8.5 and above</option><option value="9">9.0 and above</option>
+                </select>
+              </div>
+              <p className="muted-text">Selected: {publishIndividualIds.size} · Showing {visiblePublishStudents.length} of {filteredPublishStudents.length}
+                <button type="button" className="btn btn-link" disabled={!filteredPublishStudents.length} onClick={() => setPublishIndividualIds(previous => {
+                  const next = new Set(previous);
+                  if (allFilteredStudentsSelected) filteredPublishStudents.forEach(student => next.delete(student.id));
+                  else filteredPublishStudents.forEach(student => next.add(student.id));
+                  return next;
+                })}>{allFilteredStudentsSelected ? 'Deselect all filtered' : 'Select all filtered'}</button>
+              </p>
+              <div className="individual-student-grid">
+                {visiblePublishStudents.map(student => <label className="individual-student-option" key={student.id}>
+                  <input type="checkbox" checked={publishIndividualIds.has(student.id)} onChange={e => setPublishIndividualIds(previous => {
+                    const next = new Set(previous);
+                    if (e.target.checked) next.add(student.id); else next.delete(student.id);
+                    return next;
+                  })} />
                   <span><strong>{student.name}</strong><small>{normalizeDepartment(student.branch) || 'Branch not provided'} · CGPA {student.cgpa ?? '—'} · {student.graduation_year ?? 'Year —'}</small></span>
-                </label>
-              ))}
+                </label>)}
+              </div>
+              <div className="pagination"><button type="button" className="btn btn-primary btn-sm" onClick={() => setStudentListPage(page => Math.max(1, page - 1))} disabled={studentListPage <= 1}>← Previous</button><span className="page-info">Page {studentListPage} of {publishStudentPageCount}</span><button type="button" className="btn btn-primary btn-sm" onClick={() => setStudentListPage(page => Math.min(publishStudentPageCount, page + 1))} disabled={studentListPage >= publishStudentPageCount}>Next →</button></div>
+            </div>}
+          </>}
+        </section>
+        {previewOpen && (
+          <div className="form-card" role="region" aria-label="Placement drive publish preview" style={{ marginTop: '1rem' }}>
+            <h3 className="form-title">Preview before publishing</h3>
+            <p><strong>Drive:</strong> {driveTitleForPreview}</p>
+            <p><strong>Company / role:</strong> {selectedCompanyForPreview?.name ?? '—'} · {selectedRoleForPreview?.title ?? '—'}</p>
+            <p><strong>Date and time:</strong> {form.drive_date} · {form.drive_time || 'Start time not set'}{form.drive_end_time && <> - {form.drive_end_time} IST</>}</p>
+            <p><strong>Employment / mode:</strong> {EMPLOYMENT_TYPE_OPTIONS.find(option => option.value === form.employment_type)?.label ?? form.employment_type} · {form.work_mode.replace('_', ' ')}</p>
+            <p><strong>Eligibility:</strong> {eligibilitySummary}</p>
+            <p><strong>Vacancies:</strong> {form.vacancies}</p>
+            <p><strong>Notifications:</strong> {notificationSummary}</p>
+            <div className="btn-row">
+              <button type="button" className="btn btn-success" onClick={() => void publishDrive()} disabled={publishing}>
+                {publishing ? 'Publishing...' : 'Confirm & Publish'}
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => setPreviewOpen(false)} disabled={publishing}>Back to edit</button>
             </div>
-            <div className="pagination"><button type="button" className="btn btn-primary btn-sm" onClick={() => setStudentListPage(page => Math.max(1, page - 1))} disabled={studentListPage <= 1}>← Previous</button><span className="page-info">Page {studentListPage} of {publishStudentPageCount}</span><button type="button" className="btn btn-primary btn-sm" onClick={() => setStudentListPage(page => Math.min(publishStudentPageCount, page + 1))} disabled={studentListPage >= publishStudentPageCount}>Next →</button></div>
           </div>
         )}
-    </section>
-    <label className="label-col mt-1">Eligibility criteria<textarea className="input" value={form.eligibility_criteria} onChange={e => setForm({ ...form, eligibility_criteria: e.target.value })} placeholder="Minimum 8.0 CGPA with no backlogs" /></label><label className="label-col mt-1">Description / notice<textarea className="input" value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} /></label><label className="label-col mt-1">Job description<textarea className="input" value={form.job_description} onChange={e => setForm({ ...form, job_description: e.target.value })} /></label><label><input type="checkbox" checked={form.no_backlogs_required} onChange={e => setForm({ ...form, no_backlogs_required: e.target.checked })} /> No backlogs required</label><br /><button className="btn btn-primary">Publish Drive</button></form></div>
+        {!previewOpen && <button className="btn btn-primary">Review & Publish</button>}
+      </form>
+    </div>
     <div className="job-list">
       {drives.map(d => (
         <article className="job-card" key={d.id}>
@@ -213,6 +479,13 @@ export default function Drives() {
             <div><h2 className="job-title">{d.title}</h2><p className="job-company">{d.company_name} · {d.job_title} · {d.drive_date}</p></div>
             <span>CGPA {d.minimum_cgpa}+</span>
           </div>
+          <p><strong>Employment:</strong> {EMPLOYMENT_TYPE_OPTIONS.find(option => option.value === d.employment_type)?.label ?? d.employment_type} · <strong>Mode:</strong> {d.work_mode.replace('_', ' ')} · <strong>Vacancies:</strong> {d.vacancies}</p>
+          {(d.package_lpa != null || d.monthly_stipend != null) && (
+            <p><strong>Compensation:</strong>{d.package_lpa != null && <> CTC ₹{d.package_lpa} LPA</>}{d.package_lpa != null && d.monthly_stipend != null && ' · '}{d.monthly_stipend != null && <> Stipend ₹{d.monthly_stipend}/month</>}</p>
+          )}
+          {d.eligible_branches.length > 0 && <p><strong>Eligible branches:</strong> {d.eligible_branches.join(', ')}</p>}
+          {d.selection_process.length > 0 && <p><strong>Rounds:</strong> {d.selection_process.join(' → ')}</p>}
+          {d.company_jd_pdf_url && <button type="button" className="btn btn-link" onClick={() => void downloadDriveJd(d.company_jd_pdf_url!, d.title)}>Download company JD PDF</button>}
           <button className="btn btn-primary btn-sm" onClick={() => void showShortlist(d.id)}>View / Edit Shortlist</button>{' '}
           <button className="btn btn-danger btn-sm" onClick={() => void remove(d.id)}>Delete</button>
           {selected === d.id && shortlist && (

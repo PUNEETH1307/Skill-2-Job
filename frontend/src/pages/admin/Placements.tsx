@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
+import { Fragment, useState, useEffect, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../services/api';
 import { useToast } from '../../components/Toast';
 import { AxiosError } from 'axios';
+import { BRANCH_OPTIONS, normalizeBranchCode } from '../../utils/branches';
 
 interface PlacementRecord {
     id: number;
@@ -16,11 +17,14 @@ interface PlacementRecord {
     student_name: string | null;
     job_title: string | null;
     company_name: string | null;
+    graduation_year: number | null;
 }
 
 interface Company { id: number; name: string; }
 interface JobRole { id: number; title: string; company_id: number; }
 interface UserRecord { id: number; name: string; role: string; }
+
+const PAGE_SIZE = 50;
 
 export default function Placements() {
     const { showToast } = useToast();
@@ -32,6 +36,12 @@ export default function Placements() {
     const [showForm, setShowForm] = useState(false);
     const [formError, setFormError] = useState('');
     const [saving, setSaving] = useState(false);
+    const [searchFilter, setSearchFilter] = useState('');
+    const [departmentFilter, setDepartmentFilter] = useState('all');
+    const [graduationYearFilter, setGraduationYearFilter] = useState('all');
+    const [placementYearFilter, setPlacementYearFilter] = useState('all');
+    const [companyFilter, setCompanyFilter] = useState('all');
+    const [currentPage, setCurrentPage] = useState(1);
 
     const [form, setForm] = useState({
         profile_id: '',
@@ -46,6 +56,7 @@ export default function Placements() {
     const [editData, setEditData] = useState({ package_lpa: '', placement_date: '', notes: '' });
 
     const fetchAll = useCallback(async () => {
+        setCurrentPage(1);
         setLoading(true);
         try {
             const [plRes, compRes, jobRes, userRes] = await Promise.allSettled([
@@ -125,6 +136,58 @@ export default function Placements() {
     const filteredJobs = form.company_id
         ? jobRoles.filter(j => j.company_id === parseInt(form.company_id))
         : jobRoles;
+    const departments = useMemo(() => Array.from(new Set(
+        placements.map(placement => normalizeBranchCode(placement.department)).filter(Boolean),
+    )).sort(), [placements]);
+    const graduationYears = useMemo(() => Array.from(new Set(
+        placements.map(placement => placement.graduation_year).filter((year): year is number => year != null),
+    )).sort((a, b) => b - a), [placements]);
+    const placementYears = useMemo(() => Array.from(new Set(
+        placements.map(placement => placement.placement_date?.slice(0, 4)).filter((year): year is string => Boolean(year)),
+    )).sort((a, b) => b.localeCompare(a)), [placements]);
+    const placementCompanies = useMemo(() => companies
+        .filter(company => placements.some(placement => placement.company_id === company.id))
+        .sort((a, b) => a.name.localeCompare(b.name)), [companies, placements]);
+    const filteredPlacements = useMemo(() => {
+        const searchTerm = searchFilter.trim().toLowerCase();
+        return placements.filter(placement => {
+            const searchableText = [
+                placement.student_name,
+                placement.job_title,
+                placement.company_name,
+                placement.notes,
+            ].filter(Boolean).join(' ').toLowerCase();
+            return (!searchTerm || searchableText.includes(searchTerm))
+                && (departmentFilter === 'all' || normalizeBranchCode(placement.department) === departmentFilter)
+                && (graduationYearFilter === 'all' || String(placement.graduation_year) === graduationYearFilter)
+                && (placementYearFilter === 'all' || placement.placement_date?.slice(0, 4) === placementYearFilter)
+                && (companyFilter === 'all' || String(placement.company_id) === companyFilter);
+        });
+    }, [placements, searchFilter, departmentFilter, graduationYearFilter, placementYearFilter, companyFilter]);
+    const totalPages = Math.max(1, Math.ceil(filteredPlacements.length / PAGE_SIZE));
+    const displayedPage = Math.min(currentPage, totalPages);
+    const pagePlacements = useMemo(() => {
+        const start = (displayedPage - 1) * PAGE_SIZE;
+        return filteredPlacements.slice(start, start + PAGE_SIZE);
+    }, [filteredPlacements, displayedPage]);
+    const pageStart = filteredPlacements.length === 0 ? 0 : (displayedPage - 1) * PAGE_SIZE + 1;
+    const pageEnd = Math.min(displayedPage * PAGE_SIZE, filteredPlacements.length);
+
+    useEffect(() => {
+        setCurrentPage(1);
+    }, [searchFilter, departmentFilter, graduationYearFilter, placementYearFilter, companyFilter]);
+
+    useEffect(() => {
+        setCurrentPage(page => Math.min(page, totalPages));
+    }, [totalPages]);
+
+    const clearFilters = () => {
+        setSearchFilter('');
+        setDepartmentFilter('all');
+        setGraduationYearFilter('all');
+        setPlacementYearFilter('all');
+        setCompanyFilter('all');
+    };
 
     return (
         <div className="page-container-wide">
@@ -225,7 +288,38 @@ export default function Placements() {
             ) : placements.length === 0 ? (
                 <p className="empty-text">No placement records yet. Record a placement to get started.</p>
             ) : (
-                <div className="table-wrapper">
+                <>
+                    <div className="toolbar" style={{ marginBottom: '0.5rem', flexWrap: 'wrap' }}>
+                        <input
+                            className="input"
+                            value={searchFilter}
+                            onChange={event => setSearchFilter(event.target.value)}
+                            placeholder="Search student, job title, company, notes"
+                            aria-label="Search placement records"
+                        />
+                        <select className="input" value={graduationYearFilter} onChange={event => setGraduationYearFilter(event.target.value)} aria-label="Filter by graduation year">
+                            <option value="all">All graduation years</option>
+                            {graduationYears.map(year => <option key={year} value={year}>{year}</option>)}
+                        </select>
+                        <select className="input" value={departmentFilter} onChange={event => setDepartmentFilter(event.target.value)} aria-label="Filter by department">
+                            <option value="all">All departments</option>
+                            {departments.map(department => {
+                                const branch = BRANCH_OPTIONS.find(option => option.code === department);
+                                return <option key={department} value={department}>{branch ? `${branch.label} (${branch.code})` : department}</option>;
+                            })}
+                        </select>
+                        <select className="input" value={placementYearFilter} onChange={event => setPlacementYearFilter(event.target.value)} aria-label="Filter by placement year">
+                            <option value="all">All placement years</option>
+                            {placementYears.map(year => <option key={year} value={year}>{year}</option>)}
+                        </select>
+                        <select className="input" value={companyFilter} onChange={event => setCompanyFilter(event.target.value)} aria-label="Filter by company">
+                            <option value="all">All companies</option>
+                            {placementCompanies.map(company => <option key={company.id} value={company.id}>{company.name}</option>)}
+                        </select>
+                        <button type="button" className="btn btn-secondary" onClick={clearFilters}>Clear filters</button>
+                    </div>
+                    <p className="muted-text">Showing {pageStart}-{pageEnd} of {filteredPlacements.length} placement records.</p>
+                    <div className="table-wrapper">
                     <table className="table">
                         <thead>
                             <tr>
@@ -235,20 +329,22 @@ export default function Placements() {
                                 <th>Date</th>
                                 <th>Package (LPA)</th>
                                 <th>Department</th>
+                                <th>Graduation Year</th>
                                 <th>Notes</th>
                                 <th>Actions</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {placements.map(p => (
-                                <>
-                                    <tr key={p.id}>
+                            {pagePlacements.map(p => (
+                                <Fragment key={p.id}>
+                                    <tr>
                                         <td>{p.student_name || `Profile #${p.profile_id}`}</td>
                                         <td>{p.job_title || '—'}</td>
                                         <td>{p.company_name || '—'}</td>
                                         <td>{p.placement_date || '—'}</td>
                                         <td>{p.package_lpa != null ? `₹${p.package_lpa} LPA` : '—'}</td>
                                         <td>{p.department || '—'}</td>
+                                        <td>{p.graduation_year ?? '—'}</td>
                                         <td style={{ maxWidth: '150px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.notes || '—'}</td>
                                         <td>
                                             <div className="btn-row">
@@ -259,7 +355,7 @@ export default function Placements() {
                                     </tr>
                                     {editId === p.id && (
                                         <tr key={`edit-${p.id}`}>
-                                            <td colSpan={8} style={{ background: '#f8fafc', padding: '1rem' }}>
+                                            <td colSpan={9} style={{ background: '#f8fafc', padding: '1rem' }}>
                                                 <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'flex-end' }}>
                                                     <div className="field" style={{ minWidth: '150px' }}>
                                                         <label className="label">Package (LPA)</label>
@@ -281,11 +377,20 @@ export default function Placements() {
                                             </td>
                                         </tr>
                                     )}
-                                </>
+                                </Fragment>
                             ))}
+                            {filteredPlacements.length === 0 && <tr><td colSpan={9} className="empty-text">No placement records match these filters.</td></tr>}
                         </tbody>
                     </table>
-                </div>
+                    </div>
+                    {totalPages > 1 && (
+                        <div className="pagination">
+                            <button type="button" className="btn btn-primary btn-sm" onClick={() => setCurrentPage(Math.max(1, displayedPage - 1))} disabled={displayedPage <= 1}>← Previous</button>
+                            <span className="page-info">Page {displayedPage} of {totalPages}</span>
+                            <button type="button" className="btn btn-primary btn-sm" onClick={() => setCurrentPage(Math.min(totalPages, displayedPage + 1))} disabled={displayedPage >= totalPages}>Next →</button>
+                        </div>
+                    )}
+                </>
             )}
         </div>
     );

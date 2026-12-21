@@ -372,16 +372,21 @@ def generate_resume():
 
     Accepts optional JSON body:
         template (str): Template ID — classic, modern, minimal,
-                        sidebar, executive, photo_classic,
-                        photo_modern, photo_sidebar. Default: classic.
+                        sidebar, executive, photo_card. Default: classic.
         profile_override (dict): Optional field overrides to fill
                                  missing profile data inline.
+        extra_sections (dict): Optional details absent from the student profile.
+
+    Templates sidebar, executive, and photo_card require a profile photo.
     """
     user_id = g.current_user["user_id"]
 
     json_data = request.get_json(silent=True) or {}
     template_id = _normalize_template_id(json_data.get("template", "classic"))
     profile_override = json_data.get("profile_override", {})
+    extra_sections = json_data.get("extra_sections", {})
+    if not isinstance(extra_sections, dict):
+        return _validation_error("extra_sections must be an object")
 
     try:
         generator = ResumeGenerator()
@@ -391,6 +396,7 @@ def generate_resume():
             user_id,
             template_id=template_id,
             profile_override=profile_override,
+            extra_sections=extra_sections,
             photo_base64=_profile_photo_base64(profile),
         )
         user = db.session.get(User, user_id)
@@ -520,10 +526,13 @@ def preview_resume():
         generator = ResumeGenerator()
         from app.models import StudentProfile
         profile = StudentProfile.query.filter_by(user_id=user_id).first()
-        pdf_bytes = generator.generate_resume(
-            user_id, template_id=template_id,
-            photo_base64=_profile_photo_base64(profile),
-        )
+        try:
+            pdf_bytes = generator.generate_resume(
+                user_id, template_id=template_id,
+                photo_base64=_profile_photo_base64(profile),
+            )
+        except ValueError as exc:
+            return _validation_error(str(exc))
     else:
         with open(generated_path, "rb") as pdf_file:
             pdf_bytes = pdf_file.read()

@@ -15,13 +15,6 @@ interface CoordinatorData {
   placement_overview: PlacementOverview;
   active_job_count: number;
   shortlisted_count: number;
-  recent_shortlists: Array<{
-    student_name: string;
-    job_title: string;
-    company_name: string;
-    compatibility_score: number;
-    shortlisted_at: string;
-  }>;
   top_skills_demand: Array<{ skill: string; count: number }>;
 }
 
@@ -154,39 +147,6 @@ function CoordinatorView({ data }: { data: CoordinatorData }) {
           <div className="stat-widget-value">{data.shortlisted_count}</div>
           <div className="stat-widget-label">Shortlisted</div>
         </div>
-      </div>
-
-      {/* Recent Shortlists */}
-      <div className="dash-widget" style={{ marginTop: '1.5rem' }}>
-        <h3 className="dash-widget-title">📋 Recent Shortlists</h3>
-        {data.recent_shortlists.length === 0 ? (
-          <p className="empty-text">No recent activity</p>
-        ) : (
-          <div className="table-wrapper">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Student</th>
-                  <th>Job</th>
-                  <th>Company</th>
-                  <th>Score</th>
-                  <th>Date</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.recent_shortlists.map((item, idx) => (
-                  <tr key={idx}>
-                    <td>{item.student_name}</td>
-                    <td>{item.job_title}</td>
-                    <td>{item.company_name}</td>
-                    <td><strong>{item.compatibility_score}%</strong></td>
-                    <td>{new Date(item.shortlisted_at).toLocaleDateString()}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
       </div>
 
       {/* Top Skills */}

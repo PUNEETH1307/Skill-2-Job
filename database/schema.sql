@@ -390,6 +390,28 @@ CREATE TABLE IF NOT EXISTS `placement_records` (
   CONSTRAINT `fk_placements_company` FOREIGN KEY (`company_id`) REFERENCES `companies` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Role-independent shortlists reusable when publishing placement drives
+CREATE TABLE IF NOT EXISTS `student_shortlist` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `name` VARCHAR(150) NOT NULL UNIQUE,
+  `created_by_user_id` INT NOT NULL,
+  `created_at` DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  CONSTRAINT `fk_student_shortlist_creator` FOREIGN KEY (`created_by_user_id`)
+    REFERENCES `users` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS `student_shortlist_member` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `shortlist_id` INT NOT NULL,
+  `profile_id` INT NOT NULL,
+  UNIQUE KEY `uq_student_shortlist_member` (`shortlist_id`, `profile_id`),
+  INDEX `idx_student_shortlist_member_profile` (`profile_id`),
+  CONSTRAINT `fk_student_shortlist_member_list` FOREIGN KEY (`shortlist_id`)
+    REFERENCES `student_shortlist` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_student_shortlist_member_profile` FOREIGN KEY (`profile_id`)
+    REFERENCES `students` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 
 -- ============================================================================
 -- ER DIAGRAM EXPLANATION

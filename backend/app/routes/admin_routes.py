@@ -21,6 +21,8 @@ from app.models import (
     Company,
     JobRole,
     Shortlist,
+    StudentShortlist,
+    StudentShortlistMember,
     StudentProfile,
     User,
     SkillTaxonomy,
@@ -810,6 +812,188 @@ def list_named_shortlists():
     return jsonify(list(groups.values())), 200
 
 
+@admin_bp.route("/student-shortlists", methods=["GET", "POST"])
+@jwt_required
+@role_required("placement_officer")
+def manage_student_shortlists():
+    """List or create reusable shortlists that are independent of job roles."""
+    if request.method == "GET":
+        shortlists = (
+            StudentShortlist.query.options(
+                joinedload(StudentShortlist.members)
+                .joinedload(StudentShortlistMember.profile)
+                .joinedload(StudentProfile.user)
+            )
+            .order_by(StudentShortlist.created_at.desc(), StudentShortlist.id.desc())
+            .all()
+        )
+        return jsonify([_student_shortlist_dict(shortlist) for shortlist in shortlists]), 200
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Request body must be valid JSON",
+            "fields": {},
+        }}), 400
+
+    name = str(data.get("name") or "").strip()
+    if not name or len(name) > 150:
+        return jsonify({"error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Shortlist name is required and must be 150 characters or fewer",
+            "fields": {"name": "Enter a name up to 150 characters"},
+        }}), 400
+    if StudentShortlist.query.filter_by(name=name).first():
+        return jsonify({"error": {
+            "code": "CONFLICT",
+            "message": "A student shortlist with this name already exists",
+            "fields": {"name": "Choose a unique shortlist name"},
+        }}), 409
+
+    profile_ids = _validated_student_profile_ids(data.get("profile_ids"))
+    if profile_ids is None or not profile_ids:
+        return jsonify({"error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Select at least one valid student",
+            "fields": {"profile_ids": "Select at least one valid student"},
+        }}), 400
+
+    profiles = StudentProfile.query.options(joinedload(StudentProfile.user)).filter(
+        StudentProfile.id.in_(profile_ids)
+    ).all()
+    active_profile_ids = {
+        profile.id for profile in profiles
+        if profile.user and profile.user.role == "student" and profile.user.status == "active"
+    }
+    if active_profile_ids != set(profile_ids):
+        return jsonify({"error": {
+            "code": "VALIDATION_ERROR",
+            "message": "One or more selected students are no longer available",
+            "fields": {"profile_ids": "Refresh the student list and try again"},
+        }}), 400
+
+    shortlist = StudentShortlist(
+        name=name,
+        created_by_user_id=g.current_user["user_id"],
+        members=[
+            StudentShortlistMember(profile_id=profile_id)
+            for profile_id in sorted(profile_ids)
+        ],
+    )
+    db.session.add(shortlist)
+    db.session.commit()
+    db.session.refresh(shortlist)
+    return jsonify(_student_shortlist_dict(shortlist)), 201
+
+
+@admin_bp.route("/student-shortlists/<int:shortlist_id>", methods=["PUT", "DELETE"])
+@jwt_required
+@role_required("placement_officer")
+def update_student_shortlist(shortlist_id):
+    """Replace membership or delete a role-independent student shortlist."""
+    shortlist = db.session.get(StudentShortlist, shortlist_id)
+    if shortlist is None:
+        return jsonify({"error": {
+            "code": "NOT_FOUND",
+            "message": "Student shortlist not found",
+            "fields": {},
+        }}), 404
+
+    if request.method == "DELETE":
+        db.session.delete(shortlist)
+        db.session.commit()
+        return "", 204
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or "profile_ids" not in data:
+        return jsonify({"error": {
+            "code": "VALIDATION_ERROR",
+            "message": "profile_ids is required",
+            "fields": {"profile_ids": "Provide the student IDs for this shortlist"},
+        }}), 400
+
+    profile_ids = _validated_student_profile_ids(data.get("profile_ids"))
+    if profile_ids is None:
+        return jsonify({"error": {
+            "code": "VALIDATION_ERROR",
+            "message": "Student IDs must be a list of valid profile IDs",
+            "fields": {"profile_ids": "Provide valid student profile IDs"},
+        }}), 400
+
+    profiles = StudentProfile.query.options(joinedload(StudentProfile.user)).filter(
+        StudentProfile.id.in_(profile_ids)
+    ).all() if profile_ids else []
+    active_profile_ids = {
+        profile.id for profile in profiles
+        if profile.user and profile.user.role == "student" and profile.user.status == "active"
+    }
+    if active_profile_ids != set(profile_ids):
+        return jsonify({"error": {
+            "code": "VALIDATION_ERROR",
+            "message": "One or more selected students are no longer available",
+            "fields": {"profile_ids": "Refresh the student list and try again"},
+        }}), 400
+
+    existing_ids = {member.profile_id for member in shortlist.members}
+    for member in shortlist.members[:]:
+        if member.profile_id not in profile_ids:
+            shortlist.members.remove(member)
+    shortlist.members.extend(
+        StudentShortlistMember(profile_id=profile_id)
+        for profile_id in sorted(profile_ids - existing_ids)
+    )
+    db.session.commit()
+    return jsonify(_student_shortlist_dict(shortlist)), 200
+
+
+def _validated_student_profile_ids(raw_profile_ids):
+    if not isinstance(raw_profile_ids, list):
+        return None
+    profile_ids = set()
+    for profile_id in raw_profile_ids:
+        if isinstance(profile_id, bool):
+            return None
+        if isinstance(profile_id, int):
+            parsed_id = profile_id
+        elif isinstance(profile_id, str) and profile_id.isdecimal():
+            parsed_id = int(profile_id)
+        else:
+            return None
+        profile_ids.add(parsed_id)
+    return profile_ids if all(profile_id > 0 for profile_id in profile_ids) else None
+
+
+def _student_shortlist_dict(shortlist):
+    return {
+        "id": shortlist.id,
+        "name": shortlist.name,
+        "created_at": shortlist.created_at.isoformat() if shortlist.created_at else None,
+        "students": [
+            {
+                "profile_id": member.profile_id,
+                "name": member.profile.user.name if member.profile and member.profile.user else "Unknown",
+                "branch": member.profile.branch if member.profile else None,
+                "cgpa": member.profile.cgpa if member.profile else None,
+                "graduation_year": member.profile.graduation_year if member.profile else None,
+                "skills": _profile_skills(member.profile) if member.profile else [],
+                "status": "Shortlisted",
+            }
+            for member in shortlist.members
+        ],
+    }
+
+
+def _profile_skills(profile):
+    if not profile or not profile.skills_json:
+        return []
+    try:
+        skills = json.loads(profile.skills_json)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    return [str(skill).strip() for skill in skills if str(skill).strip()] if isinstance(skills, list) else []
+
+
 # ---------------------------------------------------------------------------
 # Analytics routes (Task 10.3)
 # ---------------------------------------------------------------------------
@@ -895,6 +1079,7 @@ def list_student_users():
     """Return the minimal student list needed by placement workflows."""
     users = (
         User.query
+        .options(joinedload(User.profile))
         .filter(User.role == "student", User.status == "active")
         .order_by(User.name)
         .all()
@@ -912,6 +1097,7 @@ def list_student_users():
             "branch": profile.branch,
             "cgpa": profile.cgpa,
             "graduation_year": profile.graduation_year,
+            "skills": _profile_skills(profile),
         })
     return jsonify({
         "users": users_data,

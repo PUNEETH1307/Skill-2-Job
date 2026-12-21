@@ -768,6 +768,66 @@ class TestCreateShortlist:
         assert len(data) == 0
 
 
+class TestStudentShortlists:
+    """Tests for reusable shortlists that are not tied to job roles."""
+
+    def test_create_update_list_and_delete_student_shortlist(self, client):
+        token = _create_placement_officer(client)
+        first_id = _create_student_with_profile(
+            client, "Global Candidate One", "global-one@example.com", "password123",
+            8.5, json.dumps(["Python", "SQL"]), "{}",
+        )
+        second_id = _create_student_with_profile(
+            client, "Global Candidate Two", "global-two@example.com", "password123",
+            7.5, json.dumps(["React"]), "{}",
+        )
+        headers = _auth_header(token)
+
+        students_response = client.get("/api/admin/students", headers=headers)
+        assert students_response.status_code == 200
+        first_student = next(
+            student for student in students_response.get_json()["users"]
+            if student["id"] == first_id
+        )
+        assert first_student["skills"] == ["Python", "SQL"]
+
+        create_response = client.post(
+            "/api/admin/student-shortlists",
+            json={"name": "General Software Candidates", "profile_ids": [first_id, second_id]},
+            headers=headers,
+        )
+        assert create_response.status_code == 201
+        shortlist = create_response.get_json()
+        assert shortlist["name"] == "General Software Candidates"
+        assert {student["profile_id"] for student in shortlist["students"]} == {first_id, second_id}
+
+        duplicate_response = client.post(
+            "/api/admin/student-shortlists",
+            json={"name": "General Software Candidates", "profile_ids": [first_id]},
+            headers=headers,
+        )
+        assert duplicate_response.status_code == 409
+
+        update_response = client.put(
+            f"/api/admin/student-shortlists/{shortlist['id']}",
+            json={"profile_ids": [second_id]},
+            headers=headers,
+        )
+        assert update_response.status_code == 200
+        assert [student["profile_id"] for student in update_response.get_json()["students"]] == [second_id]
+
+        list_response = client.get("/api/admin/student-shortlists", headers=headers)
+        assert list_response.status_code == 200
+        assert list_response.get_json()[0]["id"] == shortlist["id"]
+
+        delete_response = client.delete(
+            f"/api/admin/student-shortlists/{shortlist['id']}",
+            headers=headers,
+        )
+        assert delete_response.status_code == 204
+        assert client.get("/api/admin/student-shortlists", headers=headers).get_json() == []
+
+
 # ---------------------------------------------------------------------------
 # Helpers for admin user
 # ---------------------------------------------------------------------------

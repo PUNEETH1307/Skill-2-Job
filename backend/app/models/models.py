@@ -584,6 +584,50 @@ class Shortlist(db.Model):
         }
 
 
+class StudentShortlist(db.Model):
+    """A reusable, role-independent list of student profiles."""
+
+    __tablename__ = "student_shortlist"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(150), nullable=False, unique=True)
+    created_by_user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    members = db.relationship(
+        "StudentShortlistMember",
+        back_populates="shortlist",
+        cascade="all, delete-orphan",
+        order_by="StudentShortlistMember.id",
+    )
+
+
+class StudentShortlistMember(db.Model):
+    """A student profile included in a reusable student shortlist."""
+
+    __tablename__ = "student_shortlist_member"
+
+    id = db.Column(db.Integer, primary_key=True)
+    shortlist_id = db.Column(
+        db.Integer,
+        db.ForeignKey("student_shortlist.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    profile_id = db.Column(
+        db.Integer,
+        db.ForeignKey("student_profile.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    shortlist = db.relationship("StudentShortlist", back_populates="members")
+    profile = db.relationship("StudentProfile")
+
+    __table_args__ = (
+        db.UniqueConstraint("shortlist_id", "profile_id", name="uq_student_shortlist_member"),
+        db.Index("idx_student_shortlist_member_profile", "profile_id"),
+    )
+
+
 # ---------------------------------------------------------------------------
 # SkillTaxonomy
 # ---------------------------------------------------------------------------

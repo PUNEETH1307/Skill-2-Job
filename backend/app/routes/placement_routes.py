@@ -20,6 +20,7 @@ from app import db
 from app.models import (
     PlacementRecord, StudentProfile, JobRole, Company, User, DriveRegistration,
     PlacementDrive, DriveShortlist, MissedDriveWaiver, Notification, Shortlist,
+    StudentShortlist,
 )
 from app.utils.auth_decorator import jwt_required, role_required
 
@@ -467,15 +468,29 @@ def manage_drives():
 
     target_profile_ids = []
     if notify_students and send_to == "named_shortlist":
-        shortlist_name = (data.get("shortlist_name") or "").strip()
-        if not shortlist_name:
-            return _validation_error("Select a saved shortlist.", {
-                "shortlist_name": "Select a shortlist",
-            })
-        target_profile_ids = [
-            record.profile_id
-            for record in Shortlist.query.filter_by(shortlist_name=shortlist_name).all()
-        ]
+        shortlist_id_value = (data.get("shortlist_id") or "").strip()
+        if shortlist_id_value:
+            try:
+                shortlist_id = int(shortlist_id_value)
+            except (TypeError, ValueError):
+                return _validation_error("Select a valid saved shortlist.", {
+                    "shortlist_id": "Select a valid shortlist",
+                })
+            student_shortlist = db.session.get(StudentShortlist, shortlist_id)
+            if student_shortlist:
+                target_profile_ids = [
+                    member.profile_id for member in student_shortlist.members
+                ]
+        else:
+            shortlist_name = (data.get("shortlist_name") or "").strip()
+            if not shortlist_name:
+                return _validation_error("Select a saved shortlist.", {
+                    "shortlist_name": "Select a shortlist",
+                })
+            target_profile_ids = [
+                record.profile_id
+                for record in Shortlist.query.filter_by(shortlist_name=shortlist_name).all()
+            ]
         if not target_profile_ids:
             return _validation_error("The selected saved shortlist is empty.", {
                 "shortlist_name": "Select a shortlist with students",

@@ -77,9 +77,12 @@ export default function Login() {
         return;
       }
 
-      if (err instanceof AxiosError && err.response) {
+      if (err instanceof AxiosError && err.response?.status === 401) {
         setError('Invalid email or password.');
         showToast('Invalid credentials', 'error');
+      } else if (err instanceof AxiosError && err.response) {
+        setError('The server could not process your sign-in. Please try again later.');
+        showToast('Server error', 'error');
       } else {
         setError('Unable to connect to the server. Please try again later.');
         showToast('Connection error', 'error');

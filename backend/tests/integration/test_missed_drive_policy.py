@@ -331,6 +331,45 @@ def test_drive_creation_saves_details_and_notifies_only_eligible_students(client
     assert invalid_response.get_json()["error"]["fields"]["minimum_cgpa"] == "Enter a value from 0 to 10"
 
 
+def test_drive_creation_notifies_students_from_general_shortlist(client):
+    with client.application.app_context():
+        student_user, officer_user, profile, company, role = _create_policy_fixture()
+        db.session.commit()
+        officer_headers = _login(client, officer_user.email)
+        profile_id = profile.id
+        company_id = company.id
+        role_id = role.id
+
+    shortlist_response = client.post(
+        "/api/admin/student-shortlists",
+        json={"name": "Drive Notification Students", "profile_ids": [profile_id]},
+        headers=officer_headers,
+    )
+    assert shortlist_response.status_code == 201
+    shortlist_id = shortlist_response.get_json()["id"]
+
+    drive_response = client.post(
+        "/api/placements/drive-management",
+        json={
+            "company_id": company_id,
+            "job_role_id": role_id,
+            "drive_date": (date.today() + timedelta(days=7)).isoformat(),
+            "drive_end_time": "17:00",
+            "attendance_code": "general-shortlist-code",
+            "notify_students": True,
+            "send_to": "named_shortlist",
+            "shortlist_id": str(shortlist_id),
+        },
+        headers=officer_headers,
+    )
+    assert drive_response.status_code == 201
+
+    with client.application.app_context():
+        notification = Notification.query.filter_by(drive_id=drive_response.get_json()["id"]).one()
+        assert notification.recipient_count == 1
+        assert json.loads(notification.target_profile_ids_json) == [profile_id]
+
+
 def test_company_jd_pdf_is_uploaded_and_downloadable_to_students(client, tmp_path, monkeypatch):
     monkeypatch.setitem(client.application.config, "UPLOAD_FOLDER", str(tmp_path))
     with client.application.app_context():

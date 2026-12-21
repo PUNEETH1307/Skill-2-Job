@@ -6,8 +6,11 @@ happy-path scenarios.
 """
 
 import json
+from io import BytesIO
 
 import pytest
+from PIL import Image as PILImage
+from PyPDF2 import PdfReader
 
 
 # ---------------------------------------------------------------------------
@@ -67,6 +70,18 @@ def _create_complete_profile(client, token):
     )
 
 
+def _upload_profile_photo(client, token):
+    photo = BytesIO()
+    PILImage.new("RGB", (24, 32), color=(60, 100, 140)).save(photo, format="JPEG")
+    photo.seek(0)
+    return client.post(
+        "/api/profile/photo",
+        headers={"Authorization": f"Bearer {token}"},
+        data={"photo": (photo, "profile.jpg", "image/jpeg")},
+        content_type="multipart/form-data",
+    )
+
+
 def _create_incomplete_profile(client, token):
     """Create a profile missing required fields (no skills)."""
     return client.put(
@@ -106,6 +121,74 @@ class TestGenerateResume:
         assert resp.status_code == 200
         data = resp.get_json()
         assert data["message"] == "Resume generated successfully"
+
+    def test_generate_resume_accepts_extra_sections_for_preview(self, client):
+        _register_student(client)
+        token = _login_user(client)
+        _create_complete_profile(client, token)
+        _upload_profile_photo(client, token)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        resp = client.post(
+            "/api/resume/generate",
+            headers=headers,
+            json={
+                "template": "photo_card",
+                "extra_sections": {
+                    "work_experience": [{
+                        "title": "Developer",
+                        "company": "Preview Test Company",
+                        "duration": "2022 - Present",
+                        "description": "Delivered reliable software",
+                    }],
+                    "languages": ["English"],
+                    "linkedin": "linkedin.com/in/preview-test",
+                    "github": "github.com/preview-test",
+                    "website": "portfolio.example",
+                },
+            },
+        )
+
+        assert resp.status_code == 200
+        preview = client.get("/api/resume/preview?template=photo_card", headers=headers)
+        text = "\n".join(
+            page.extract_text() or ""
+            for page in PdfReader(BytesIO(preview.data)).pages
+        )
+        assert preview.status_code == 200
+        assert "Preview Test Company" in text
+        assert "English" in text
+        assert "linkedin.com/in/preview-test" in text
+        assert "github.com/preview-test" in text
+        assert "portfolio.example" in text
+
+    def test_photo_template_requires_profile_photo(self, client):
+        _register_student(client)
+        token = _login_user(client)
+        _create_complete_profile(client, token)
+
+        resp = client.post(
+            "/api/resume/generate",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"template": "sidebar"},
+        )
+
+        assert resp.status_code == 400
+        assert "Upload a profile photo" in resp.get_json()["error"]["message"]
+
+    def test_generate_resume_rejects_non_object_extra_sections(self, client):
+        _register_student(client)
+        token = _login_user(client)
+        _create_complete_profile(client, token)
+
+        resp = client.post(
+            "/api/resume/generate",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"extra_sections": ["not", "an", "object"]},
+        )
+
+        assert resp.status_code == 400
+        assert "extra_sections must be an object" in resp.get_json()["error"]["message"]
 
     def test_generate_resume_incomplete_profile_returns_400(self, client):
         """POST /api/resume/generate with missing fields returns 400 with error."""

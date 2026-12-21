@@ -12,39 +12,191 @@ interface ProfileData {
   institution?: string; degree?: string; branch?: string;
   cgpa?: number; graduation_year?: number; skills_json?: string;
   dream_job?: string; name?: string;
+  linkedin_url?: string; github_url?: string; website?: string;
+  address?: string; location?: string; objective?: string; summary?: string; about_me?: string;
+  work_experience?: { title?: string; company?: string; duration?: string; description?: string }[];
+  languages?: string[] | string; hobbies?: string[] | string;
+  communication_skills?: string[] | string; non_profit?: string;
+  gender?: string; marital_status?: string; nationality?: string;
+  date_of_birth?: string; passport_details?: string;
+  courses?: { name?: string; provider?: string; year?: string }[] | string;
+  publications?: string[] | string; achievements?: string[] | string;
+  conferences?: string[] | string; references?: string[] | string;
+  family_details?: string; fields_of_interest?: string[] | string;
+  strengths?: string[] | string; honors?: string[] | string;
+}
+interface ExtraSectionDraft {
+  objective: string;
+  designation: string;
+  workExperience: string;
+  languages: string;
+  hobbies: string;
+  linkedin: string;
+  github: string;
+  website: string;
+  address: string;
+  communicationSkills: string;
+  nonProfit: string;
+  gender: string;
+  maritalStatus: string;
+  nationality: string;
+  dateOfBirth: string;
+  passportDetails: string;
+  courses: string;
+  publications: string;
+  achievements: string;
+  conferences: string;
+  references: string;
+  familyDetails: string;
+  fieldsOfInterest: string;
+  strengths: string;
+  honors: string;
+}
+
+const EMPTY_EXTRA_SECTIONS: ExtraSectionDraft = {
+  objective: '',
+  designation: '',
+  workExperience: '',
+  languages: '',
+  hobbies: '',
+  linkedin: '',
+  github: '',
+  website: '',
+  address: '',
+  communicationSkills: '',
+  nonProfit: '',
+  gender: '',
+  maritalStatus: '',
+  nationality: '',
+  dateOfBirth: '',
+  passportDetails: '',
+  courses: '',
+  publications: '',
+  achievements: '',
+  conferences: '',
+  references: '',
+  familyDetails: '',
+  fieldsOfInterest: '',
+  strengths: '',
+  honors: '',
+};
+
+type ExtraFieldKey = keyof ExtraSectionDraft;
+type ExtraFieldConfig = { label: string; placeholder?: string; multiline?: boolean; type?: string };
+
+const EXTRA_FIELDS_BY_TEMPLATE: Record<string, ExtraFieldKey[]> = {
+  classic: ['objective', 'linkedin', 'github', 'website', 'courses', 'publications', 'languages'],
+  modern: ['address', 'objective', 'workExperience', 'linkedin', 'github', 'website', 'languages', 'achievements', 'publications', 'conferences', 'references'],
+  minimal: ['designation', 'address', 'objective', 'workExperience', 'languages', 'linkedin', 'github', 'website'],
+  sidebar: ['designation', 'address', 'objective', 'linkedin', 'github', 'website', 'languages', 'courses'],
+  executive: ['familyDetails', 'gender', 'maritalStatus', 'nationality', 'dateOfBirth', 'passportDetails', 'objective', 'communicationSkills', 'languages', 'hobbies', 'fieldsOfInterest', 'achievements', 'strengths', 'publications', 'linkedin', 'github', 'website'],
+  photo_card: ['designation', 'address', 'objective', 'workExperience', 'languages', 'hobbies', 'nonProfit', 'honors', 'linkedin', 'github', 'website'],
+};
+
+const EXTRA_FIELD_CONFIG: Record<ExtraFieldKey, ExtraFieldConfig> = {
+  objective: { label: 'About me / career objective', multiline: true },
+  designation: { label: 'Professional title / designation', placeholder: 'e.g. Software Engineer' },
+  workExperience: {
+    label: 'Work experience (one role per line)',
+    placeholder: 'Job title | Company | Dates | Responsibilities',
+    multiline: true,
+  },
+  languages: { label: 'Languages', placeholder: 'English, Hindi' },
+  hobbies: { label: 'Interests / hobbies', placeholder: 'Reading, volunteering' },
+  linkedin: { label: 'LinkedIn URL' },
+  github: { label: 'GitHub URL' },
+  website: { label: 'Portfolio URL' },
+  address: { label: 'City / location', placeholder: 'City, State' },
+  communicationSkills: { label: 'Communication skills', placeholder: 'Teamwork, written communication' },
+  nonProfit: { label: 'Non-profit / volunteer experience', multiline: true },
+  gender: { label: 'Gender (optional)' },
+  maritalStatus: { label: 'Marital status (optional)' },
+  nationality: { label: 'Nationality (optional)' },
+  dateOfBirth: { label: 'Date of birth (optional)', type: 'date' },
+  passportDetails: { label: 'Passport details (optional)' },
+  courses: {
+    label: 'Courses and training (one per line)',
+    placeholder: 'Course name | Provider | Year',
+    multiline: true,
+  },
+  publications: { label: 'Publications (one per line)', multiline: true },
+  achievements: { label: 'Achievements and awards (one per line)', multiline: true },
+  conferences: { label: 'Conferences (one per line)', multiline: true },
+  references: { label: 'References (one per line)', multiline: true },
+  familyDetails: { label: 'Family details (optional)' },
+  fieldsOfInterest: { label: 'Fields of interest (one per line)', multiline: true },
+  strengths: { label: 'Strengths (one per line)', multiline: true },
+  honors: { label: 'Honors and awards (one per line)', multiline: true },
+};
+
+function hasProfileValue(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'string') return value.trim().length > 0;
+  return value !== undefined && value !== null;
+}
+
+function profileHasExtraField(profile: ProfileData, field: ExtraFieldKey): boolean {
+  const values: Partial<Record<ExtraFieldKey, unknown>> = {
+    objective: profile.objective ?? profile.summary ?? profile.about_me,
+    designation: profile.dream_job,
+    workExperience: profile.work_experience,
+    languages: profile.languages,
+    hobbies: profile.hobbies,
+    linkedin: profile.linkedin_url,
+    github: profile.github_url,
+    website: profile.website,
+    address: profile.address ?? profile.location,
+    communicationSkills: profile.communication_skills,
+    nonProfit: profile.non_profit,
+    gender: profile.gender,
+    maritalStatus: profile.marital_status,
+    nationality: profile.nationality,
+    dateOfBirth: profile.date_of_birth,
+    passportDetails: profile.passport_details,
+    courses: profile.courses,
+    publications: profile.publications,
+    achievements: profile.achievements,
+    conferences: profile.conferences,
+    references: profile.references,
+    familyDetails: profile.family_details,
+    fieldsOfInterest: profile.fields_of_interest,
+    strengths: profile.strengths,
+    honors: profile.honors,
+  };
+  return hasProfileValue(values[field]);
 }
 
 // ── Template definitions ────────────────────────────────────────────────────
 const TEMPLATES = [
   {
-    id: 'classic', name: 'Classic', hasPhoto: false, color: '#1a237e',
-    desc: 'Traditional professional layout with blue headers',
-    preview: ['▬▬▬▬▬▬▬▬▬▬▬', '━━━━━━━━━━━━━━━━━━━━', '▪ Education', '▪ Skills', '▪ Projects'],
+    id: 'classic', name: 'Template 1', hasPhoto: false, color: '#111827',
+    desc: 'Centered name and contact details with ruled, black section headings',
+    preview: ['SAMPLE STUDENT', 'email | phone | LinkedIn', 'PROFILE', '----------------', 'TECHNICAL SKILLS'],
   },
   {
-    id: 'modern', name: 'Modern', hasPhoto: false, color: '#0d9488',
-    desc: 'Teal accent with bold filled section headers',
-    preview: ['▬▬▬▬▬  ▬▬▬▬▬', '████████████', '████ Education', '████ Skills', '████ Projects'],
+    id: 'modern', name: 'Template 2', hasPhoto: false, color: '#64748b',
+    desc: 'Centered name with section labels aligned beside each content block',
+    preview: ['ALEX MORGAN', 'CONTACT INFO', 'ABOUT ME', 'EXPERIENCE', 'EDUCATION'],
   },
   {
-    id: 'minimal', name: 'Minimal', hasPhoto: false, color: '#111827',
-    desc: 'Clean black & white typography, ultra readable',
-    preview: ['JOHN DOE', '──────────────────────', 'SUMMARY', 'EDUCATION', 'SKILLS'],
+    id: 'minimal', name: 'Template 3', hasPhoto: false, color: '#5b2a86',
+    desc: 'Purple and gold banner with main content and a light skills sidebar',
+    preview: ['PURPLE + GOLD BANNER', 'ABOUT ME     SKILLS', 'EXPERIENCE   EDUCATION', 'PROJECTS     CERTIFICATES'],
   },
   {
-    id: 'sidebar', name: 'Sidebar', hasPhoto: true, color: '#1e293b',
-    desc: 'Dark sidebar with photo circle + right content',
-    preview: ['◑ SIDEBAR + CONTENT', '██ Contact', '██ Skills', '  │ Objective', '  │ Projects'],
+    id: 'sidebar', name: 'Template 4', hasPhoto: true, color: '#1e293b',
+    desc: 'Dark left rail with your profile photo; education, projects, and certificates on the right',
+    preview: ['[YOUR PHOTO]', 'CONTACT | PROFILE', 'SKILLS', 'EDUCATION', 'PROJECTS'],
   },
   {
-    id: 'executive', name: 'Executive', hasPhoto: true, color: '#7c3aed',
-    desc: 'Dark banner header with photo, premium look',
-    preview: ['████████████████ ◉', 'Name & Contact', '──────────────', '▪ Objective', '▪ Projects'],
+    id: 'executive', name: 'Template 5', hasPhoto: true, color: '#6b7280',
+    desc: 'Formal serif header with your photo and gray section bands',
+    preview: ['NAME + DETAILS [PHOTO]', 'CAREER OBJECTIVE', 'ACADEMIC DETAILS', 'TECHNICAL PROJECTS'],
   },
   {
-    id: 'photo_card', name: 'Photo Card', hasPhoto: true, color: '#b91c1c',
-    desc: 'Red card header with photo initials circle',
-    preview: ['▓▓▓▓▓▓▓▓▓▓▓▓▓ ◉', '▓ Name | Dept ▓', '──────────────', '▪ Education', '▪ Skills'],
+    id: 'photo_card', name: 'Template 6', hasPhoto: true, color: '#9ca3af',
+    desc: 'Education and experience beside a gray photo, contact, and skills rail',
+    preview: ['EDUCATION | [PHOTO]', 'EXPERIENCE | CONTACT', '           | ABOUT ME', '           | SKILLS + MORE'],
   },
 ];
 
@@ -60,10 +212,12 @@ const REQUIRED = [
 export default function Resume() {
   const { showToast } = useToast();
   const [selectedTemplate, setSelectedTemplate] = useState('classic');
-  const [step, setStep] = useState<'pick' | 'check' | 'fill' | 'edit' | 'done'>('pick');
+  const [step, setStep] = useState<'pick' | 'check' | 'fill' | 'edit' | 'extras' | 'done'>('pick');
   const [profile, setProfile] = useState<ProfileData>({});
   const [missingFields, setMissingFields] = useState<string[]>([]);
   const [fillData, setFillData] = useState<Record<string, string>>({});
+  const [extraSectionDraft, setExtraSectionDraft] = useState<ExtraSectionDraft>(EMPTY_EXTRA_SECTIONS);
+  const [pendingOverrides, setPendingOverrides] = useState<Record<string, string>>({});
   const [generating, setGenerating] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -85,6 +239,10 @@ export default function Resume() {
 
   // Check profile completeness when user clicks Generate
   const handleCheckProfile = () => {
+    if (TEMPLATES.some((template) => template.id === selectedTemplate && template.hasPhoto) && !photoUrl) {
+      setError('Upload your profile photo before generating this template.');
+      return;
+    }
     const missing: string[] = [];
     if (!profile.institution) missing.push('institution');
     if (!profile.degree) missing.push('degree');
@@ -100,11 +258,12 @@ export default function Resume() {
       setMissingFields(missing);
       setStep('check');
     } else {
-      doGenerate({});
+      setPendingOverrides({});
+      setStep('extras');
     }
   };
 
-  const doGenerate = async (overrides: Record<string, string>) => {
+  const doGenerate = async (overrides: Record<string, string>, extraSections: Record<string, unknown>) => {
     setGenerating(true); setError(''); setStep('done');
     // Build profile override — convert skills string to JSON array
     const po: Record<string, unknown> = { ...overrides };
@@ -114,7 +273,11 @@ export default function Resume() {
       );
     }
     try {
-      await api.post('/resume/generate', { template: selectedTemplate, profile_override: po });
+      await api.post('/resume/generate', {
+        template: selectedTemplate,
+        profile_override: po,
+        extra_sections: extraSections,
+      });
       const preview = await api.get(`/resume/preview?template=${selectedTemplate}`, { responseType: 'blob' });
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setPreviewUrl(URL.createObjectURL(preview.data));
@@ -190,7 +353,130 @@ export default function Resume() {
 
   const handleFillSubmit = (e: FormEvent) => {
     e.preventDefault();
-    doGenerate(fillData);
+    setPendingOverrides(fillData);
+    setStep('extras');
+  };
+
+  const handleExtraSectionsSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const splitList = (value: string) => value.split(/[\n,]/).map((item) => item.trim()).filter(Boolean);
+    const splitLines = (value: string) => value.split('\n').map((item) => item.trim()).filter(Boolean);
+    const profileList = (value?: string[] | string) => (
+      Array.isArray(value) ? value : typeof value === 'string' ? splitList(value) : []
+    );
+    const profileSection = (draft: string, value?: string[] | string) => (
+      draft.trim() ? splitLines(draft) : value ?? []
+    );
+    const profileText = (value?: string) => value?.trim() ?? '';
+    const allowed = new Set(EXTRA_FIELDS_BY_TEMPLATE[selectedTemplate] ?? []);
+    const extraSections: Record<string, unknown> = {};
+
+    if (allowed.has('objective')) {
+      extraSections.objective = extraSectionDraft.objective.trim()
+        || profileText(profile.objective ?? profile.summary ?? profile.about_me);
+    }
+    if (allowed.has('designation')) {
+      extraSections.designation = extraSectionDraft.designation.trim() || profileText(profile.dream_job);
+    }
+    if (allowed.has('address')) {
+      extraSections.address = extraSectionDraft.address.trim()
+        || profileText(profile.address ?? profile.location);
+    }
+    if (allowed.has('workExperience')) {
+      extraSections.work_experience = extraSectionDraft.workExperience
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [title = '', company = '', duration = '', description = ''] = line.split('|').map((part) => part.trim());
+          return { title, company, duration, description };
+        });
+      if (extraSectionDraft.workExperience.trim().length === 0) {
+        extraSections.work_experience = profile.work_experience ?? [];
+      }
+    }
+    if (allowed.has('languages')) {
+      extraSections.languages = extraSectionDraft.languages.trim()
+        ? splitList(extraSectionDraft.languages)
+        : profileList(profile.languages);
+    }
+    if (allowed.has('hobbies')) {
+      extraSections.hobbies = extraSectionDraft.hobbies.trim()
+        ? splitList(extraSectionDraft.hobbies)
+        : profileList(profile.hobbies);
+    }
+    if (allowed.has('linkedin')) {
+      extraSections.linkedin = extraSectionDraft.linkedin.trim() || profileText(profile.linkedin_url);
+    }
+    if (allowed.has('github')) {
+      extraSections.github = extraSectionDraft.github.trim() || profileText(profile.github_url);
+    }
+    if (allowed.has('website')) {
+      extraSections.website = extraSectionDraft.website.trim() || profileText(profile.website);
+    }
+    if (allowed.has('communicationSkills')) {
+      extraSections.communication_skills = extraSectionDraft.communicationSkills.trim()
+        ? splitList(extraSectionDraft.communicationSkills)
+        : profileList(profile.communication_skills);
+    }
+    if (allowed.has('nonProfit')) {
+      extraSections.non_profit = extraSectionDraft.nonProfit.trim() || profileText(profile.non_profit);
+    }
+    if (allowed.has('courses')) {
+      extraSections.courses = extraSectionDraft.courses
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [name = '', provider = '', year = ''] = line.split('|').map((part) => part.trim());
+          return { name, provider, year };
+        });
+      if (extraSectionDraft.courses.trim().length === 0) {
+        extraSections.courses = profile.courses ?? [];
+      }
+    }
+    if (allowed.has('publications')) {
+      extraSections.publications = profileSection(extraSectionDraft.publications, profile.publications);
+    }
+    if (allowed.has('achievements')) {
+      extraSections.achievements = profileSection(extraSectionDraft.achievements, profile.achievements);
+    }
+    if (allowed.has('conferences')) {
+      extraSections.conferences = profileSection(extraSectionDraft.conferences, profile.conferences);
+    }
+    if (allowed.has('references')) {
+      extraSections.references = profileSection(extraSectionDraft.references, profile.references);
+    }
+    if (allowed.has('familyDetails')) {
+      extraSections.family_details = extraSectionDraft.familyDetails.trim() || profileText(profile.family_details);
+    }
+    if (allowed.has('fieldsOfInterest')) {
+      extraSections.fields_of_interest = profileSection(extraSectionDraft.fieldsOfInterest, profile.fields_of_interest);
+    }
+    if (allowed.has('strengths')) {
+      extraSections.strengths = profileSection(extraSectionDraft.strengths, profile.strengths);
+    }
+    if (allowed.has('honors')) {
+      extraSections.honors = profileSection(extraSectionDraft.honors, profile.honors);
+    }
+    if (allowed.has('gender')) extraSections.gender = extraSectionDraft.gender.trim() || profileText(profile.gender);
+    if (allowed.has('maritalStatus')) {
+      extraSections.marital_status = extraSectionDraft.maritalStatus.trim() || profileText(profile.marital_status);
+    }
+    if (allowed.has('nationality')) {
+      extraSections.nationality = extraSectionDraft.nationality.trim() || profileText(profile.nationality);
+    }
+    if (allowed.has('dateOfBirth')) {
+      extraSections.date_of_birth = extraSectionDraft.dateOfBirth.trim() || profileText(profile.date_of_birth);
+    }
+    if (allowed.has('passportDetails')) {
+      extraSections.passport_details = extraSectionDraft.passportDetails.trim() || profileText(profile.passport_details);
+    }
+    void doGenerate(pendingOverrides, extraSections);
+  };
+
+  const handleSkipExtraSections = () => {
+    void doGenerate(pendingOverrides, {});
   };
 
   const handleDownload = async () => {
@@ -228,6 +514,9 @@ export default function Resume() {
     } catch { setError('Unable to preview the resume.'); }
   };
 
+  const missingExtraFields = (EXTRA_FIELDS_BY_TEMPLATE[selectedTemplate] ?? [])
+    .filter((field) => !profileHasExtraField(profile, field));
+
   return (
     <div className="page-container">
       <div className="page-header">
@@ -242,7 +531,7 @@ export default function Resume() {
         <div className="page-section">
           <h2 className="section-title">Choose a Template</h2>
           <p className="muted-text" style={{ marginBottom: '1.25rem' }}>
-            Select a style that suits you. Templates with 📷 include a photo/initials circle.
+            Select one of the six sample layouts. Templates with a photo badge require your uploaded profile photo.
           </p>
 
           {/* Without Photo */}
@@ -259,7 +548,7 @@ export default function Resume() {
             {TEMPLATES.filter(t => !t.hasPhoto).map(t => (
               <TemplateCard key={t.id} t={t}
                 selected={selectedTemplate === t.id}
-                onSelect={() => setSelectedTemplate(t.id)} />
+                onSelect={() => { setSelectedTemplate(t.id); setError(''); }} />
             ))}
           </div>
 
@@ -268,7 +557,7 @@ export default function Resume() {
             fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-secondary)',
             textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.75rem'
           }}>
-            With Photo / Initials
+            With Photo
           </h3>
           <div style={{
             display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
@@ -277,7 +566,7 @@ export default function Resume() {
             {TEMPLATES.filter(t => t.hasPhoto).map(t => (
               <TemplateCard key={t.id} t={t}
                 selected={selectedTemplate === t.id}
-                onSelect={() => setSelectedTemplate(t.id)} />
+                onSelect={() => { setSelectedTemplate(t.id); setError(''); }} />
             ))}
           </div>
 
@@ -376,12 +665,11 @@ export default function Resume() {
                 ✏️ Fill Missing Fields
               </button>
               <button
-                onClick={() => doGenerate({})}
+                onClick={() => setStep('pick')}
                 className="btn btn-secondary"
                 style={{ flex: 1 }}
-                disabled={generating}
               >
-                {generating ? 'Generating...' : 'Skip & Generate'}
+                Cancel
               </button>
             </div>
             <button
@@ -448,6 +736,77 @@ export default function Resume() {
                   {generating ? 'Generating...' : '⚡ Generate Now'}
                 </button>
                 <button type="button" onClick={() => setStep(step === 'edit' ? 'done' : 'check')} className="btn btn-secondary">
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {step === 'extras' && (
+        <div style={{
+          position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 9999,
+          padding: '1rem',
+        }}>
+          <div style={{
+            background: 'var(--surface)', borderRadius: 'var(--radius-xl)',
+            padding: '2rem', maxWidth: '680px', width: '100%',
+            boxShadow: 'var(--shadow-xl)', maxHeight: '90vh', overflowY: 'auto',
+            animation: 'fadeIn 0.2s ease',
+          }}>
+            <h2 style={{ marginBottom: '0.25rem', color: 'var(--text-primary)' }}>
+              Complete missing details for {TEMPLATES.find((template) => template.id === selectedTemplate)?.name}
+            </h2>
+            <p className="muted-text" style={{ marginBottom: '1rem' }}>
+              Only details used by this template that are missing from your profile are shown. Leave a field blank
+              to omit it from the resume.
+            </p>
+            <form onSubmit={handleExtraSectionsSubmit}>
+              {missingExtraFields.length === 0 ? (
+                <p className="muted-text">Your profile already contains the details used by this template.</p>
+              ) : missingExtraFields.map((field) => {
+                const config = EXTRA_FIELD_CONFIG[field];
+                const value = extraSectionDraft[field];
+                const personalField = ['familyDetails', 'gender', 'maritalStatus', 'nationality', 'dateOfBirth', 'passportDetails'].includes(field);
+                return (
+                  <div className="field" key={field}>
+                    <label className="label">{config.label}</label>
+                    {config.multiline ? (
+                      <textarea
+                        className="input"
+                        rows={field === 'workExperience' ? 4 : 3}
+                        value={value}
+                        placeholder={config.placeholder}
+                        onChange={(event) => setExtraSectionDraft((current) => ({ ...current, [field]: event.target.value }))}
+                      />
+                    ) : (
+                      <input
+                        className="input"
+                        type={config.type ?? 'text'}
+                        value={value}
+                        placeholder={config.placeholder}
+                        onChange={(event) => setExtraSectionDraft((current) => ({ ...current, [field]: event.target.value }))}
+                      />
+                    )}
+                    {field === 'workExperience' && (
+                      <span className="muted-text">Separate each role’s title, company, dates, and description with |.</span>
+                    )}
+                    {personalField && (
+                      <span className="muted-text">Optional—leave blank if you do not want this on your resume.</span>
+                    )}
+                  </div>
+                );
+              })}
+              <div className="btn-row" style={{ marginTop: '1.25rem' }}>
+                <button type="submit" disabled={generating} className="btn btn-primary" style={{ flex: 1 }}>
+                  {generating ? 'Generating...' : 'Generate and preview'}
+                </button>
+                <button type="button" onClick={handleSkipExtraSections} disabled={generating} className="btn btn-secondary">
+                  Skip optional sections
+                </button>
+                <button type="button" onClick={() => setStep('pick')} className="btn btn-secondary">
                   Cancel
                 </button>
               </div>

@@ -22,9 +22,11 @@
 - [Overview](#overview)
 - [System Architecture](#system-architecture)
 - [Features](#features)
+- [How the Project Works](#how-the-project-works-step-by-step)
 - [Tech Stack](#tech-stack)
 - [Project Structure](#project-structure)
 - [Prerequisites](#prerequisites)
+- [Hardware Requirements](#hardware-requirements)
 - [Quick Start](#quick-start)
 - [Running the Project](#running-the-project)
 - [Default Accounts](#default-accounts)
@@ -106,11 +108,11 @@ Skill2Job is a full-stack web application built as a Major Project for placement
 | 📋 Dashboard        | Placement overview, active jobs, recent shortlists, top skills demand         |
 | 🏢 Companies        | Add and manage company records                                                |
 | 💼 Job Roles        | Create job roles with auto skill vector generation                            |
-| 👥 Shortlist        | Rank candidates by compatibility, mark shortlisted, send email alerts         |
+| 👥 Shortlist        | Review all student profiles, save reusable named lists, and manage list membership |
 | 🗓️ Interviews       | Schedule interviews, update status/result, auto-create placement on selection |
 | 🎓 Placements       | Record confirmed placements with package details                              |
 | 🔔 Notifications    | Broadcast announcements to all students, shortlisted, or by department        |
-| 🗓️ Placement Drives | Create drives, define eligibility, manage registration and attendance         |
+| 🗓️ Placement Drives | Create drives with eligibility, employment and compensation details; notify eligible or selected students; manage registration and attendance |
 | 📊 Analytics        | Placement stats, department/company breakdown, skill demand chart             |
 | 📚 Courses          | Add course recommendations per skill                                          |
 | 📈 Statistics       | View placement summaries and student outcomes                                 |
@@ -127,11 +129,26 @@ Skill2Job is a full-stack web application built as a Major Project for placement
 
 ### Core Workflows
 
-1. **Student career preparation:** register → complete profile → upload or parse a resume → analyze skills → review job matches → inspect skill gaps → follow recommended courses.
-2. **Dream-job planning:** select a company and active role → save up to three Dream Jobs → review the AI match score and missing skills → open hiring links and preparation resources → remove or replace saved targets.
-3. **Placement-drive participation:** view eligible drives → register before the deadline → verify attendance with the drive code → track registration and attendance status. Missed eligible registrations can temporarily block future registrations.
-4. **Placement coordination:** create companies and roles → define eligibility → publish drives → review eligible and ineligible students → filter and paginate candidates → shortlist students → schedule interviews → record results and confirmed placements.
-5. **Administration:** manage users and roles → maintain the skill taxonomy and synonyms → add course recommendations → train or run placement predictions → review analytics and statistics.
+1. **Start and sign in:** run the Flask API, MySQL database, and Vite frontend; register a student account or sign in with an account created by a seed script or an administrator.
+2. **Build a student profile:** add academic details, graduation year, skills, projects, certifications, and optional resume files. Profile and resume data are stored through the Flask API in MySQL, with uploaded files stored under `UPLOAD_FOLDER`.
+3. **Analyze skills and explore jobs:** the skill analyzer normalizes student skills against the taxonomy; the matching service compares student and job skill vectors, ranks recommendations, and reports role-specific skill gaps and course suggestions.
+4. **Prepare a resume and career plan:** upload and parse a PDF/DOCX resume, review extracted profile information, generate a PDF resume, and optionally save up to three Dream Jobs with match and hiring-resource details.
+5. **Build a reusable candidate list:** a placement officer opens Candidate Shortlisting, searches and filters all active student profiles, selects candidates, names the shortlist, and can later add/remove members or delete the list. This general list is not tied to a company or job role; it shows profile skills and graduation year rather than role-specific match scores.
+6. **Create and publish a placement drive:** choose a company and job role, enter drive details and eligibility rules, choose notification recipients (eligible students, individuals, or a saved shortlist), review the preview, and confirm publishing.
+7. **Register and complete the drive:** students see drives and eligibility results, register before the deadline, and verify attendance with the drive code. Missed eligible registrations can temporarily block future registrations.
+8. **Complete placement coordination:** officers manage drive-specific shortlists, schedule interviews, update interview results, record confirmed placements, send notifications, and review analytics. Administrators manage users, the skill taxonomy, courses, and prediction tools.
+
+### Request and data flow
+
+```text
+React page
+  -> Axios API client (JWT attached from browser storage)
+  -> Flask route (/api/...)
+  -> service layer (profile, skill analysis, matching, resume, drive, analytics)
+  -> SQLAlchemy models and MySQL
+```
+
+The browser does not connect directly to MySQL. Protected Flask routes enforce account roles. In local development Vite proxies `/api` requests to `http://localhost:5000`; in production set `VITE_API_BASE_URL` to the deployed API URL.
 
 ### Platform Capabilities
 
@@ -151,17 +168,27 @@ Skill2Job is a full-stack web application built as a Major Project for placement
 
 ## Tech Stack
 
-| Layer          | Technology                                                   |
-| -------------- | ------------------------------------------------------------ |
-| **Frontend**   | React 18, TypeScript, Vite, React Router v6, Recharts, Axios |
-| **Backend**    | Python 3.11, Flask 3.1, SQLAlchemy, Flask-Migrate            |
-| **Database**   | MySQL 8.0 (PyMySQL driver)                                   |
-| **ML / NLP**   | SpaCy (`en_core_web_sm`), Scikit-learn, NumPy                |
-| **Auth**       | JWT (PyJWT), bcrypt                                          |
-| **PDF**        | ReportLab (generation), PyPDF2 + python-docx (parsing)       |
-| **Email**      | SMTP (Gmail/Outlook) with HTML templates                     |
-| **Testing**    | Pytest, Hypothesis (property-based)                          |
-| **Deployment** | Docker, Gunicorn, Nginx                                      |
+Versions below are taken from the repository manifests/configuration. Python dependencies are pinned in `backend/requirements.txt`; JavaScript ranges are resolved to exact versions by `frontend/package-lock.json`.
+
+| Area | Technology | Version / source |
+| --- | --- | --- |
+| Backend runtime | Python | Render config: 3.11.0; Docker image: 3.12; local workspace verified with 3.13.5 |
+| Backend API | Flask | 3.1.1 |
+| ORM / migrations | Flask-SQLAlchemy / Flask-Migrate | 3.1.1 / 4.1.0 |
+| Database driver | PyMySQL | 1.1.1 |
+| API / auth support | Flask-CORS / PyJWT / bcrypt | 5.0.1 / 2.10.1 / 4.3.0 |
+| Database | MySQL | 8.0 in Docker Compose |
+| Frontend runtime | Node.js / npm | 20.10.0 / 10.2.3 in the verified workspace; Node 18 is used by the frontend Docker build |
+| UI | React / React DOM | 18.3.1 |
+| Frontend language / bundler | TypeScript / Vite | 5.6.3 / 6.4.2 (lockfile-resolved) |
+| Routing / charts / HTTP | React Router / Recharts / Axios | 6.30.3 / 2.15.4 / 1.15.2 (lockfile-resolved) |
+| NLP | spaCy / `en_core_web_sm` | spaCy 3.8.4; model is downloaded separately and is not pinned in `requirements.txt` |
+| Matching / prediction | scikit-learn / NumPy | 1.6.1 / 2.2.3 |
+| PDF / document processing | ReportLab / PyPDF2 / python-docx | 4.4.0 / 3.0.1 / 1.1.2 |
+| Tests | pytest / Hypothesis | 8.3.5 / 6.123.17 |
+| Production serving | Gunicorn / Nginx | Gunicorn 22.0.0; Nginx Alpine image |
+
+The frontend package manifest uses version ranges for several JavaScript dependencies; run `npm ci` to install the exact versions recorded in the lockfile. Local Python 3.11 or 3.12 is recommended for consistency with the deployment configurations.
 
 ---
 
@@ -201,10 +228,9 @@ Skill2Job/
 │   ├── uploads/                # Resume file storage
 │   ├── config.py
 │   ├── run.py
-│   ├── seed.py                 # Seed admin + sample data
+│   ├── seed.py                 # Create ORM tables; seed taxonomy + default admin
 │   ├── seed_courses.py         # Seed course recommendations
 │   ├── seed_all.py             # Seed a complete demonstration dataset
-│   ├── migrations/             # Tracked SQL schema changes
 │   └── requirements.txt
 ├── frontend/                   # React + TypeScript SPA
 │   ├── src/
@@ -219,7 +245,8 @@ Skill2Job/
 │   ├── package.json
 │   └── vite.config.ts
 ├── database/
-│   └── schema.sql              # Full MySQL schema (reference)
+│   ├── migrations/             # Numbered SQL schema changes
+│   └── schema.sql              # MySQL schema reference
 ├── docker-compose.yml
 ├── Dockerfile
 └── README.md
@@ -233,12 +260,24 @@ Make sure you have the following installed:
 
 | Tool    | Version | Download                         |
 | ------- | ------- | -------------------------------- |
-| Python  | 3.11+   | https://python.org               |
-| Node.js | 18+     | https://nodejs.org               |
+| Python  | 3.11 or 3.12 recommended | https://python.org |
+| Node.js | 20 LTS recommended      | https://nodejs.org |
 | MySQL   | 8.0+    | https://dev.mysql.com/downloads/ |
 | Git     | Latest  | https://git-scm.com              |
 
 ---
+
+## Hardware Requirements
+
+These are practical recommendations for local development and a small demonstration deployment, not hard limits enforced by the application.
+
+| Resource | Minimum | Recommended |
+| --- | --- | --- |
+| CPU | 2-core 64-bit processor | 4-core 64-bit processor |
+| Memory | 8 GB RAM | 16 GB RAM, especially when running Docker and the NLP model |
+| Free storage | 10 GB | 20 GB or more for dependencies, database files, and uploaded resumes |
+| Graphics | No dedicated GPU required | No dedicated GPU required |
+| Network | Internet access for initial dependency/model downloads | Stable connection for deployment and optional email services |
 
 ## Quick Start
 
@@ -257,7 +296,7 @@ Open MySQL and create the database:
 CREATE DATABASE skillbridge CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 ```
 
-> The tables are created automatically when you first run the backend.
+> A fresh database needs the SQLAlchemy tables created by `python seed.py` or `python seed_all.py`; regular backend startup does not create all application tables.
 
 ### 3. Backend Setup
 
@@ -267,8 +306,8 @@ cd backend
 # Create and activate virtual environment
 python -m venv venv
 
-# Windows
-venv\Scripts\activate
+# Windows PowerShell
+.\venv\Scripts\Activate.ps1
 
 # macOS / Linux
 source venv/bin/activate
@@ -280,66 +319,47 @@ pip install -r requirements.txt
 python -m spacy download en_core_web_sm
 ```
 
-Create your environment file:
+Set backend configuration in the shell used for the seed commands and backend process. `backend/run.py` reads operating-system environment variables; it does not automatically load a `backend/.env` file. If you use a new terminal later, set the variables there again.
 
-```bash
-# Windows PowerShell
-Copy-Item .env.example .env
-# Git Bash / macOS / Linux
-cp .env.example .env
+```powershell
+# Windows PowerShell (replace the database username/password and secrets)
+$env:FLASK_CONFIG = "development"
+$env:DATABASE_URL = "mysql+pymysql://USER:PASSWORD@127.0.0.1:3306/skillbridge"
+$env:SECRET_KEY = "replace-with-a-long-random-secret"
+$env:JWT_SECRET_KEY = "replace-with-another-long-random-secret"
+$env:JWT_TOKEN_EXPIRY_MINUTES = "60"
+$env:SPACY_MODEL = "en_core_web_sm"
 ```
 
-Edit `backend/.env` with your values:
-
-```env
-FLASK_CONFIG=development
-SECRET_KEY=your-secret-key-here
-JWT_SECRET_KEY=your-jwt-secret-here
-JWT_TOKEN_EXPIRY_MINUTES=60
-
-# Your MySQL credentials
-DATABASE_URL=mysql+pymysql://root:yourpassword@127.0.0.1:3306/skillbridge
-
-SPACY_MODEL=en_core_web_sm
-UPLOAD_FOLDER=uploads
-FRONTEND_URL=http://localhost:3000
-
-# Optional: SMTP for emails (leave empty to log emails in dev)
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USER=your-email@gmail.com
-SMTP_PASSWORD=your-app-password
-FROM_EMAIL=noreply@skillbridge.com
-FROM_NAME=Skill2Job
-```
-
-Initialize the database tables:
+On macOS/Linux, export the same variables in the backend terminal, for example:
 
 ```bash
-python -c "
-from app import create_app, db
-app = create_app('development')
-with app.app_context():
-    db.create_all()
-    print('All tables created successfully!')
-"
+export FLASK_CONFIG=development
+export DATABASE_URL='mysql+pymysql://USER:PASSWORD@127.0.0.1:3306/skillbridge'
+export SECRET_KEY='replace-with-a-long-random-secret'
+export JWT_SECRET_KEY='replace-with-another-long-random-secret'
+export JWT_TOKEN_EXPIRY_MINUTES=60
+export SPACY_MODEL=en_core_web_sm
 ```
 
-Seed initial data (skill taxonomy + sample courses):
+Seed the initial database:
 
 ```bash
+# This creates the SQLAlchemy tables, skill taxonomy, and default admin.
 python seed.py
+# Optional course recommendations:
 python seed_courses.py
 ```
+
+For a fuller demonstration dataset, run `python seed_all.py` instead of `seed.py` and `seed_courses.py`. It creates the ORM tables and adds demo users and records. Seeded accounts are for local demonstration only; change their passwords before any shared or deployed use.
 
 ### 4. Frontend Setup
 
 ```bash
 cd ../frontend
 
-# Install dependencies
-npm install --ignore-scripts
-node node_modules/esbuild/install.js
+# Install exact lockfile dependencies
+npm ci
 
 # Windows PowerShell
 Copy-Item .env.example .env
@@ -353,7 +373,7 @@ The default `.env` is:
 VITE_API_BASE_URL=http://localhost:5000/api
 ```
 
-For a fuller demonstration dataset, run `python seed_all.py` from `backend` instead of `seed.py` and `seed_courses.py`.
+Start the backend and frontend in separate terminals as described in [Running the Project](#running-the-project). Keep the backend environment variables set in the backend terminal.
 
 The placement-statistics demo cohort is generated by `python seed_stats.py` from `backend`. Running it without arguments prints a dry-run replacement summary. To replace the local `skillbridge` development database, run `python seed_stats.py --replace-students`; this preserves `demostudent123@gmail.com`, `admin123@gmail.com`, and `atmece123@gmail.com`, and deletes other student accounts with their profile-linked records. The command refuses non-local or non-`skillbridge` databases.
 
@@ -363,13 +383,13 @@ The generated cohort has six VTU-aligned intakes (2021–2026) of 840 students e
 
 ## Running the Project
 
-You need **two terminals** — one for the backend, one for the frontend.
+You need **two terminals** — one for the backend, one for the frontend. Reapply the backend environment variables from Quick Start in the backend terminal if it is a new terminal session.
 
 ### Terminal 1 — Backend (Flask)
 
 ```bash
 cd backend
-venv\Scripts\activate        # Windows
+.\venv\Scripts\Activate.ps1  # Windows PowerShell
 # source venv/bin/activate   # macOS/Linux
 
 python run.py
@@ -381,10 +401,7 @@ Backend runs at: **http://localhost:5000**
 
 ```bash
 cd frontend
-npx vite
-OR
 npm run dev
-
 ```
 
 Frontend runs at: **http://localhost:3000**
@@ -435,7 +452,7 @@ All API routes are prefixed with `/api`.
 | Jobs          | `/api/jobs`          | Recommendations, skill gap, courses                                         |
 | Resume        | `/api/resume`        | Upload, parse, generate PDF                                                 |
 | Dashboard     | `/api/dashboard`     | Role-specific summaries                                                     |
-| Admin         | `/api/admin`         | Companies, jobs, shortlist, analytics, users, taxonomy, courses, prediction |
+| Admin         | `/api/admin`         | Companies, jobs, reusable student shortlists, analytics, users, taxonomy, courses, prediction |
 | Interviews    | `/api/interviews`    | Schedule and manage interviews                                              |
 | Placements    | `/api/placements`    | Placement records and placement-drive management                            |
 | Notifications | `/api/notifications` | Send and receive announcements                                              |
@@ -454,7 +471,8 @@ All API routes are prefixed with `/api`.
 | Resumes                | `/api/resume/parse-for-profile`, `/upload`, `/uploads`, `/generate`, `/download`, `/preview`         | Parse, store, list, generate, download, and preview resumes                                |
 | Dashboards             | `/api/dashboard/student`, `/coordinator`, `/admin`, `/student/prediction`                            | Role-specific summaries and placement prediction                                           |
 | Companies and roles    | `/api/admin/companies`, `/api/admin/jobs`                                                            | Manage employers and job roles                                                             |
-| Shortlisting           | `/api/admin/jobs/<id>/shortlist`                                                                     | Rank candidates and manage job shortlists                                                  |
+| Reusable shortlists    | `/api/admin/student-shortlists`, `/api/admin/student-shortlists/<id>`                                | Save, list, update, and delete role-independent student lists                              |
+| Legacy job shortlists  | `/api/admin/jobs/<id>/shortlist`                                                                     | Retained API for job-specific shortlist records                                            |
 | Drives                 | `/api/placements/drives`, `/api/placements/drive-management`                                         | Student registration and officer drive management                                          |
 | Interviews             | `/api/interviews`, `/api/interviews/my`                                                              | Schedule, update, delete, and view interviews                                              |
 | Notifications          | `/api/notifications`, `/api/notifications/student`                                                   | Broadcast and retrieve notifications                                                       |
@@ -504,14 +522,16 @@ Login redirects automatically based on role:
 
 ## Environment Variables
 
-### Backend (`backend/.env`)
+### Backend (process environment / hosting-provider settings)
+
+`backend/run.py` does not load `.env` files itself. Set these variables in the shell before starting the API, or configure them in the hosting provider's environment settings.
 
 | Variable                   | Required | Description                                        |
 | -------------------------- | -------- | -------------------------------------------------- |
-| `FLASK_CONFIG`             | Yes      | `development` / `production`                       |
-| `SECRET_KEY`               | Yes      | Flask secret key                                   |
-| `JWT_SECRET_KEY`           | Yes      | JWT signing key                                    |
-| `JWT_TOKEN_EXPIRY_MINUTES` | No       | Token TTL (default: 60)                            |
+| `FLASK_CONFIG`             | No       | `development` by default; set to `production` when deployed |
+| `SECRET_KEY`               | Production | Flask secret key; development has a code default |
+| `JWT_SECRET_KEY`           | Production | JWT signing key; development has a code default  |
+| `JWT_TOKEN_EXPIRY_MINUTES` | No       | Token TTL (default: 30 in the current backend config) |
 | `DATABASE_URL`             | Yes      | MySQL connection string                            |
 | `SPACY_MODEL`              | No       | SpaCy model (default: `en_core_web_sm`)            |
 | `UPLOAD_FOLDER`            | No       | Resume upload path (default: `uploads`)            |
@@ -534,7 +554,7 @@ Login redirects automatically based on role:
 
 ## Database Schema
 
-The reference schema is in [`database/schema.sql`](database/schema.sql). For local development, the application creates its SQLAlchemy tables with `db.create_all()` during setup. Keep `DATABASE_URL` and the database name consistent with the environment you are running; Docker Compose uses `skill2job`, while the example local connection string uses `skillbridge`.
+The reference SQL is in [`database/schema.sql`](database/schema.sql), and tracked SQL changes are under `database/migrations/`. The current SQLAlchemy models use singular table names (for example, `user` and `student_profile`), while the reference SQL contains legacy plural names for several corresponding tables. For a fresh local development database, use `python seed.py` or `python seed_all.py`, which call `db.create_all()` before seeding. Normal application startup does not create every application table automatically; it only ensures the newer generic-shortlist tables exist. Keep `DATABASE_URL` and the database name consistent with the environment you are running; the local example uses `skillbridge`, while Docker Compose configures `skill2job`.
 
 Key tables:
 
@@ -548,7 +568,9 @@ Key tables:
 | `placement_drive`       | Drive dates, eligibility rules, and attendance |
 | `drive_registration`    | Student registration and attendance status     |
 | `drive_shortlist`       | Drive-specific candidate shortlist             |
-| `shortlist`             | Shortlisted candidates per job                 |
+| `shortlist`             | Legacy job-specific shortlist records          |
+| `student_shortlist`     | Reusable officer-created lists, independent of job roles |
+| `student_shortlist_member` | Student memberships in reusable lists       |
 | `interview`             | Interview scheduling and results               |
 | `placement_record`      | Confirmed placements with package              |
 | `skill_taxonomy`        | Canonical skills with categories and synonyms  |
@@ -563,7 +585,7 @@ Key tables:
 
 ### Docker Compose
 
-Run the full stack with Docker Compose:
+The Compose files describe a MySQL, Gunicorn, and Nginx stack:
 
 ```bash
 # Build and start all services
@@ -573,7 +595,7 @@ docker-compose up --build
 docker-compose down
 ```
 
-The Compose stack starts MySQL, the Gunicorn backend, and the Nginx-served frontend. Copy the root `.env.example` to `.env` first and replace the development secrets before exposing the stack publicly.
+Copy the root `.env.example` to `.env` and replace its development secrets before starting the stack. **Database bootstrap caveat:** Compose executes `database/schema.sql` only when initializing a new MySQL data volume, and that reference SQL has legacy table names that do not fully match the current SQLAlchemy models. Consequently, a clean Compose database bootstrap is not currently a verified setup; use the local Quick Start instructions for a fresh working development database, or align the SQL schema with the models before relying on Compose.
 
 ### Render + Vercel
 
@@ -591,7 +613,7 @@ Configure `VITE_API_BASE_URL` on Vercel and `CORS_ORIGINS` / `FRONTEND_URL` on t
 
 ```bash
 cd backend
-venv\Scripts\activate
+.\venv\Scripts\Activate.ps1
 
 # Run all tests
 pytest
@@ -614,13 +636,16 @@ npm run build
 npm run lint
 ```
 
+`npm run build` checks the production frontend build. The current repository does not include an ESLint configuration file, so `npm run lint` will report a configuration error until one is added.
+
 ---
 
 ## Operational Notes
 
-- Resume uploads accept PDF and DOCX files and are limited to 10 MB. Uploaded resumes, generated resumes, and profile photos are stored under the configured `UPLOAD_FOLDER`.
+- Resume uploads accept PDF and DOCX files; placement-drive company JD uploads accept PDF files. Uploads are limited to 10 MB. Uploaded resumes, generated resumes, profile photos, and drive JDs are stored under the configured `UPLOAD_FOLDER`.
 - SMTP is optional. When SMTP credentials are empty in development, email content is logged instead of delivered.
-- The backend initializes Flask-Migrate and supports `db.create_all()` for first-time local setup. Use the SQL files under `database/migrations/` for tracked schema changes in environments that require migration control.
+- The backend initializes Flask-Migrate. `seed.py` and `seed_all.py` create the full set of ORM tables for a fresh local database; ordinary application startup only ensures the generic-shortlist tables exist. Use the SQL files under `database/migrations/` for tracked schema changes in environments that require migration control.
+- `seed.py` creates the local demo admin `admin@skill2job.com`; `seed_all.py` creates the documented demo admin and student accounts. These scripts do not create a placement-officer account; an admin can assign that role in User Management.
 - Automated tests use an in-memory SQLite database through the testing configuration; normal development and deployment use MySQL.
 - Local-disk uploads are not durable on ephemeral hosting. Use persistent storage or object storage for production resume and profile-photo retention.
 - Replace development secrets, seeded passwords, and default database credentials before deployment. Set `FLASK_CONFIG=production`, `CORS_ORIGINS`, and `FRONTEND_URL` for a deployed frontend.
